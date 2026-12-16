@@ -1083,6 +1083,10 @@ class TestImarisToZarrDistributed(unittest.TestCase):
         mock_reader.get_true_shape_for_level.side_effect = (
             lambda lvl: level_shapes[lvl]
         )
+        mock_reader.level_data_path.side_effect = (
+            lambda lvl: f"/DataSet/ResolutionLevel {lvl}/TimePoint 0"
+            "/Channel 0/Data"
+        )
         mock_reader_cls.return_value.__enter__ = Mock(return_value=mock_reader)
         mock_reader_cls.return_value.__exit__ = Mock(return_value=False)
 

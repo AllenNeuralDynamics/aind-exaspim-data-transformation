@@ -15,6 +15,12 @@ from aind_exaspim_data_transformation.models import (
 )
 
 
+def _touch_tiles(directory: str, names: list) -> None:
+    """Create empty tile files named ``names`` inside ``directory``."""
+    for name in names:
+        Path(directory, name).touch()
+
+
 class TestImarisCompressionJob(unittest.TestCase):
     """Test suite for ImarisCompressionJob class"""
 
@@ -70,64 +76,32 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertEqual(result[3], [])
         self.assertEqual(result[4], [])
 
-    @patch("aind_exaspim_data_transformation.imaris_job.Path")
-    def test_get_partitioned_list_ims_files(self, mock_path_cls):
+    def test_get_partitioned_list_ims_files(self):
         """Test _get_partitioned_list_of_stack_paths finds .ims files"""
-        job = ImarisCompressionJob(job_settings=self.test_settings)
-
-        # Mock Path objects
-        mock_file1 = MagicMock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.__str__ = lambda x: "/fake/input/file1.ims"
-
-        mock_file2 = MagicMock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.__str__ = lambda x: "/fake/input/file2.ims"
-
-        mock_file3 = MagicMock(spec=Path)
-        mock_file3.is_file.return_value = True
-        mock_file3.__str__ = lambda x: "/fake/input/file3.ims"
-
-        mock_file4 = MagicMock(spec=Path)
-        mock_file4.is_file.return_value = True
-        mock_file4.__str__ = lambda x: "/fake/input/file4.ims"
-
-        # Mock glob to return .ims files
-        mock_path = MagicMock()
-        mock_path.glob.return_value = [
-            mock_file1,
-            mock_file2,
-            mock_file3,
-            mock_file4,
-        ]
-        mock_path_cls.return_value = mock_path
-
-        result = job._get_partitioned_list_of_stack_paths()
+        with tempfile.TemporaryDirectory() as tmp:
+            _touch_tiles(tmp, [f"file{i}.ims" for i in range(1, 5)])
+            job = ImarisCompressionJob(
+                job_settings=self.test_settings.model_copy(
+                    update={"input_source": tmp}
+                )
+            )
+            result = job._get_partitioned_list_of_stack_paths()
 
         # Should partition into 2 groups
         self.assertEqual(len(result), 2)
         self.assertEqual(len(result[0]), 2)
         self.assertEqual(len(result[1]), 2)
 
-    @patch("aind_exaspim_data_transformation.imaris_job.Path")
-    def test_get_partitioned_list_fallback_h5(self, mock_path_cls):
+    def test_get_partitioned_list_fallback_h5(self):
         """Test _get_partitioned_list_of_stack_paths falls back to .h5 files"""
-        job = ImarisCompressionJob(job_settings=self.test_settings)
-
-        mock_file1 = MagicMock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.__str__ = lambda x: "/fake/input/file1.h5"
-
-        mock_file2 = MagicMock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.__str__ = lambda x: "/fake/input/file2.h5"
-
-        # Mock path that returns empty for .ims, then .h5 files
-        mock_path = MagicMock()
-        mock_path.glob.side_effect = [[], [mock_file1, mock_file2]]
-        mock_path_cls.return_value = mock_path
-
-        result = job._get_partitioned_list_of_stack_paths()
+        with tempfile.TemporaryDirectory() as tmp:
+            _touch_tiles(tmp, ["file1.h5", "file2.h5"])
+            job = ImarisCompressionJob(
+                job_settings=self.test_settings.model_copy(
+                    update={"input_source": tmp}
+                )
+            )
+            result = job._get_partitioned_list_of_stack_paths()
 
         # Should find h5 files
         self.assertEqual(len(result), 2)
@@ -221,7 +195,7 @@ class TestImarisCompressionJob(unittest.TestCase):
         with self.assertRaises(ValueError):
             ImarisCompressionJob._get_voxel_resolution(mock_acquisition_path)
 
-    @patch("aind_exaspim_data_transformation.imaris_job.ImarisReader")
+    @patch("aind_exaspim_data_transformation.imaris_job.open_tile_reader")
     def test_get_voxel_size_from_imaris(self, mock_imaris_reader_cls):
         """Test _get_voxel_size_from_imaris method"""
         mock_reader = MagicMock()
@@ -500,7 +474,9 @@ class TestImarisCompressionJob(unittest.TestCase):
                     job._write_stacks([mock_stack1, mock_stack2])
 
         self.assertEqual(mock_distributed_writer.call_count, 2)
-        call_kwargs = [c.kwargs for c in mock_distributed_writer.call_args_list]
+        call_kwargs = [
+            c.kwargs for c in mock_distributed_writer.call_args_list
+        ]
         # Map each call to its stack and check distinct voxel sizes
         by_path = {kw["imaris_path"]: kw["voxel_size"] for kw in call_kwargs}
         self.assertEqual(
@@ -644,7 +620,7 @@ class TestImarisCompressionJob(unittest.TestCase):
 
     @patch("aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_writer")
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
-    @patch("aind_exaspim_data_transformation.imaris_job.ImarisReader")
+    @patch("aind_exaspim_data_transformation.imaris_job.open_tile_reader")
     def test_write_stacks_without_acquisition_json(
         self, mock_imaris_reader_cls, mock_path_cls, mock_writer
     ):
@@ -862,9 +838,7 @@ class TestImarisCompressionJob(unittest.TestCase):
             with patch.object(
                 job, "_upload_derivatives_folder"
             ) as mock_upload:
-                with patch.object(
-                    job, "_run_shard_partitioned"
-                ) as mock_shard:
+                with patch.object(job, "_run_shard_partitioned") as mock_shard:
                     mock_sorted.return_value = []
 
                     response = job.run_job()
@@ -1242,90 +1216,38 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         mock_upload.assert_not_called()  # Not called for partition 1
 
-    @patch("aind_exaspim_data_transformation.imaris_job.Path")
-    def test_single_tile_upload_sorted_paths(self, mock_path_cls):
+    def test_single_tile_upload_sorted_paths(self):
         """Test single_tile_upload filters to first tile in sorted mode"""
-        settings = ImarisJobSettings(
-            input_source="/fake/input",
-            output_directory="/fake/output",
-            num_of_partitions=4,
-            partition_to_process=0,
-            single_tile_upload=True,
-        )
-        job = ImarisCompressionJob(job_settings=settings)
-
-        # Mock Path objects for multiple files
-        mock_file1 = MagicMock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.name = "tile_001.ims"
-        mock_file1.__str__ = lambda x: "/fake/input/tile_001.ims"
-
-        mock_file2 = MagicMock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.name = "tile_002.ims"
-        mock_file2.__str__ = lambda x: "/fake/input/tile_002.ims"
-
-        mock_file3 = MagicMock(spec=Path)
-        mock_file3.is_file.return_value = True
-        mock_file3.name = "tile_003.ims"
-        mock_file3.__str__ = lambda x: "/fake/input/tile_003.ims"
-
-        # Mock the Path constructor and glob
-        mock_path_instance = MagicMock()
-        mock_path_instance.glob.return_value = [
-            mock_file3,
-            mock_file1,
-            mock_file2,
-        ]
-        mock_path_cls.return_value = mock_path_instance
-
-        # Get sorted stack paths
-        result = job._get_sorted_stack_paths()
+        with tempfile.TemporaryDirectory() as tmp:
+            _touch_tiles(tmp, ["tile_003.ims", "tile_001.ims", "tile_002.ims"])
+            settings = ImarisJobSettings(
+                input_source=tmp,
+                output_directory="/fake/output",
+                num_of_partitions=4,
+                partition_to_process=0,
+                single_tile_upload=True,
+            )
+            job = ImarisCompressionJob(job_settings=settings)
+            result = job._get_sorted_stack_paths()
 
         # Should only return first file after sorting
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].name, "tile_001.ims")
 
-    @patch("aind_exaspim_data_transformation.imaris_job.Path")
-    def test_single_tile_upload_partitioned_paths(self, mock_path_cls):
+    def test_single_tile_upload_partitioned_paths(self):
         """Test single_tile_upload filters to first tile in file partition mode"""
-        settings = ImarisJobSettings(
-            input_source="/fake/input",
-            output_directory="/fake/output",
-            num_of_partitions=4,
-            partition_to_process=0,
-            single_tile_upload=True,
-            partition_mode="file",
-        )
-        job = ImarisCompressionJob(job_settings=settings)
-
-        # Mock Path objects for multiple files
-        mock_file1 = MagicMock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.name = "tile_001.ims"
-        mock_file1.__str__ = lambda x: "/fake/input/tile_001.ims"
-
-        mock_file2 = MagicMock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.name = "tile_002.ims"
-        mock_file2.__str__ = lambda x: "/fake/input/tile_002.ims"
-
-        mock_file3 = MagicMock(spec=Path)
-        mock_file3.is_file.return_value = True
-        mock_file3.name = "tile_003.ims"
-        mock_file3.__str__ = lambda x: "/fake/input/tile_003.ims"
-
-        # Mock the Path constructor and glob
-        mock_path_instance = MagicMock()
-        mock_path_instance.glob.return_value = [
-            mock_file2,
-            mock_file3,
-            mock_file1,
-        ]
-        mock_path_cls.return_value = mock_path_instance
-
-        # Get partitioned list
-        result = job._get_partitioned_list_of_stack_paths()
+        with tempfile.TemporaryDirectory() as tmp:
+            _touch_tiles(tmp, ["tile_002.ims", "tile_003.ims", "tile_001.ims"])
+            settings = ImarisJobSettings(
+                input_source=tmp,
+                output_directory="/fake/output",
+                num_of_partitions=4,
+                partition_to_process=0,
+                single_tile_upload=True,
+                partition_mode="file",
+            )
+            job = ImarisCompressionJob(job_settings=settings)
+            result = job._get_partitioned_list_of_stack_paths()
 
         # Should partition single file across all partitions
         self.assertEqual(len(result), 4)
@@ -1337,45 +1259,19 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertEqual(len(result[2]), 0)
         self.assertEqual(len(result[3]), 0)
 
-    @patch("aind_exaspim_data_transformation.imaris_job.Path")
-    def test_backward_compatibility_multi_tile(self, mock_path_cls):
+    def test_backward_compatibility_multi_tile(self):
         """Test default behavior processes all tiles (backward compatibility)"""
-        settings = ImarisJobSettings(
-            input_source="/fake/input",
-            output_directory="/fake/output",
-            num_of_partitions=2,
-            partition_to_process=0,
-            # single_tile_upload not set (defaults to False)
-        )
-        job = ImarisCompressionJob(job_settings=settings)
-
-        # Mock Path objects for multiple files
-        mock_file1 = MagicMock(spec=Path)
-        mock_file1.is_file.return_value = True
-        mock_file1.name = "tile_001.ims"
-        mock_file1.__str__ = lambda x: "/fake/input/tile_001.ims"
-
-        mock_file2 = MagicMock(spec=Path)
-        mock_file2.is_file.return_value = True
-        mock_file2.name = "tile_002.ims"
-        mock_file2.__str__ = lambda x: "/fake/input/tile_002.ims"
-
-        mock_file3 = MagicMock(spec=Path)
-        mock_file3.is_file.return_value = True
-        mock_file3.name = "tile_003.ims"
-        mock_file3.__str__ = lambda x: "/fake/input/tile_003.ims"
-
-        # Mock the Path constructor and glob
-        mock_path_instance = MagicMock()
-        mock_path_instance.glob.return_value = [
-            mock_file1,
-            mock_file2,
-            mock_file3,
-        ]
-        mock_path_cls.return_value = mock_path_instance
-
-        # Get sorted stack paths
-        result = job._get_sorted_stack_paths()
+        with tempfile.TemporaryDirectory() as tmp:
+            _touch_tiles(tmp, ["tile_001.ims", "tile_002.ims", "tile_003.ims"])
+            settings = ImarisJobSettings(
+                input_source=tmp,
+                output_directory="/fake/output",
+                num_of_partitions=2,
+                partition_to_process=0,
+                # single_tile_upload not set (defaults to False)
+            )
+            job = ImarisCompressionJob(job_settings=settings)
+            result = job._get_sorted_stack_paths()
 
         # Should return all tiles (existing behavior)
         self.assertEqual(len(result), 3)
@@ -1993,7 +1889,7 @@ class TestBuildGlobalShardTaskList(unittest.TestCase):
         )
         return ImarisCompressionJob(job_settings=settings)
 
-    @patch("aind_exaspim_data_transformation.imaris_job.ImarisReader")
+    @patch("aind_exaspim_data_transformation.imaris_job.open_tile_reader")
     def test_uses_metadata_shape_not_hdf5_shape(self, mock_reader_cls):
         """Shard enumeration must use get_metadata_shape(), not get_shape()."""
         mock_reader = MagicMock()
@@ -2012,7 +1908,7 @@ class TestBuildGlobalShardTaskList(unittest.TestCase):
         mock_reader.get_metadata_shape.assert_called_once()
         mock_reader.get_shape.assert_not_called()
 
-    @patch("aind_exaspim_data_transformation.imaris_job.ImarisReader")
+    @patch("aind_exaspim_data_transformation.imaris_job.open_tile_reader")
     def test_shard_count_from_metadata_shape(self, mock_reader_cls):
         """2x2x2 = 8 shards when metadata shape is exactly 2x shard size."""
         mock_reader = MagicMock()
@@ -2025,7 +1921,7 @@ class TestBuildGlobalShardTaskList(unittest.TestCase):
 
         self.assertEqual(len(tasks), 8)
 
-    @patch("aind_exaspim_data_transformation.imaris_job.ImarisReader")
+    @patch("aind_exaspim_data_transformation.imaris_job.open_tile_reader")
     def test_multiple_stacks_summed(self, mock_reader_cls):
         """Tasks from multiple stacks are concatenated correctly."""
         mock_reader = MagicMock()
@@ -2040,7 +1936,7 @@ class TestBuildGlobalShardTaskList(unittest.TestCase):
         self.assertEqual(tasks[0][0], stacks[0])
         self.assertEqual(tasks[1][0], stacks[1])
 
-    @patch("aind_exaspim_data_transformation.imaris_job.ImarisReader")
+    @patch("aind_exaspim_data_transformation.imaris_job.open_tile_reader")
     def test_padded_shape_would_give_wrong_count(self, mock_reader_cls):
         """Confirm the old bug: padded get_shape() would over-count shards."""
         mock_reader = MagicMock()
@@ -2074,6 +1970,30 @@ class TestBuildGlobalShardTaskList(unittest.TestCase):
                 output_directory="/fake/output",
                 num_of_partitions=2,
                 partition_to_process=-1,
+            )
+
+
+class TestCheckOutputNotInput(unittest.TestCase):
+    """Tests for ImarisCompressionJob._check_output_not_input"""
+
+    def test_raises_when_output_overwrites_input(self):
+        """A local output store resolving to the input tile is refused"""
+        with tempfile.TemporaryDirectory() as tmp:
+            stack = Path(tmp, "tile.ome.zarr")
+            with self.assertRaises(ValueError):
+                ImarisCompressionJob._check_output_not_input(
+                    stack, Path(tmp), "tile", None
+                )
+
+    def test_allows_distinct_output(self):
+        """Different local paths and S3 output are allowed"""
+        with tempfile.TemporaryDirectory() as tmp:
+            stack = Path(tmp, "tile.ome.zarr")
+            ImarisCompressionJob._check_output_not_input(
+                stack, Path(tmp, "out"), "tile", None
+            )
+            ImarisCompressionJob._check_output_not_input(
+                stack, Path(tmp), "tile", "bucket"
             )
 
 

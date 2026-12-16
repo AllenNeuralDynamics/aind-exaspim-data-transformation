@@ -763,7 +763,7 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
                             dask_cluster.close()
             else:
                 # The legacy writer only reads Imaris files.
-                if detect_input_format(stack) != "imaris":
+                if detect_input_format(str(stack)) != "imaris":
                     raise ValueError(
                         f"{stack} is not an Imaris file; set "
                         "use_tensorstore=True or partition_mode='shard'"
