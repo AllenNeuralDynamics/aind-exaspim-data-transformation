@@ -354,6 +354,9 @@ def _build_layers(
     list of dict
         Neuroglancer layer objects.
     """
+    # Imported lazily to keep HDF5/TensorStore out of module import.
+    from aind_exaspim_data_transformation.utils.readers import tile_stem
+
     contrast_limits_by_channel = contrast_limits_by_channel or {}
     _DEFAULT_RANGE = [0, 200]
     layers: List[Dict[str, Any]] = []
@@ -365,8 +368,8 @@ def _build_layers(
 
         sources = []
         for tile in tiles:
-            tile_stem = Path(tile["file_name"]).stem
-            zarr_uri = f"{s3_modality_path.rstrip('/')}/{tile_stem}.ome.zarr"
+            stem = tile_stem(tile["file_name"])
+            zarr_uri = f"{s3_modality_path.rstrip('/')}/{stem}.ome.zarr"
             source_url = f"zarr3://{zarr_uri}"
 
             source_entry: Dict[str, Any] = {"url": source_url}
@@ -466,8 +469,8 @@ def _select_sample_level(reader, max_sample_voxels: int) -> int:
 
     Parameters
     ----------
-    reader : ImarisReader
-        Open Imaris reader.
+    reader : TileReader
+        Open tile reader.
     max_sample_voxels : int
         Maximum number of voxels to load for a single level.
 
@@ -491,7 +494,7 @@ def _sample_intensities(
     max_sample_voxels: int = 64_000_000,
     max_retained_voxels: int = _MAX_RETAINED_VOXELS,
 ) -> np.ndarray:
-    """Load nonzero intensity samples from a single Imaris tile.
+    """Load nonzero intensity samples from a single tile.
 
     Reads the finest resolution level that fits ``max_sample_voxels``
     and returns its nonzero (foreground) voxels flattened. If the level
@@ -508,7 +511,7 @@ def _sample_intensities(
     Parameters
     ----------
     imaris_path : str
-        Path to the ``.ims`` file.
+        Path to the tile (``.ims`` file or Zarr v3 store).
     max_sample_voxels : int
         Voxel budget used to select the resolution level.
     max_retained_voxels : int
@@ -520,15 +523,14 @@ def _sample_intensities(
     numpy.ndarray
         Flattened intensity samples.
     """
-    from aind_exaspim_data_transformation.utils.io_utils import ImarisReader
+    # Imported lazily to keep HDF5/TensorStore out of module import.
+    from aind_exaspim_data_transformation.utils.readers import (
+        open_tile_reader,
+    )
 
-    with ImarisReader(str(imaris_path)) as reader:
+    with open_tile_reader(str(imaris_path)) as reader:
         level = _select_sample_level(reader, max_sample_voxels)
-        data_path = (
-            f"/DataSet/ResolutionLevel {level}/"
-            "TimePoint 0/Channel 0/Data"
-        )
-        arr = reader.as_array(data_path)
+        arr = reader.as_array(reader.level_data_path(level))
 
     # ``ravel`` is a view for the C-contiguous arrays h5py returns, and
     # the stride below is also a view, so the large ``arr`` buffer is
@@ -659,7 +661,8 @@ def compute_contrast_limits_by_channel(
         samples: List[np.ndarray] = []
         for tile in selected:
             tile_path = source_dir / tile.get("file_name", "")
-            if not tile_path.is_file():
+            # Zarr tiles are directories, so test existence, not is_file.
+            if not tile.get("file_name") or not tile_path.exists():
                 logger.warning(
                     "Tile %s not found — skipping contrast sampling.",
                     tile_path,
