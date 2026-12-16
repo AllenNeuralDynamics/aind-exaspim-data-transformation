@@ -58,7 +58,7 @@ SCREENING_PARTITIONS = 16
 NEUROGLANCER_SMARTSHEET_PROCESS = (
     "capsule_write_production_neuroglancer_link_to_smartsheet_1"
 )
-SMARTSHEET_ID = "590053667458948"
+SMARTSHEET_ID = "326866214014852" #this is updated ExM Dataset Summary
 # S3_BUCKET "open" resolves to this bucket on the production cluster.
 S3_BUCKET_NAME = "aind-open-data"
 # ────────────────────────────────────────────────────────────────────
