@@ -21,7 +21,7 @@ class TestImarisReader(unittest.TestCase):
         self.mock_h5_file = MagicMock(spec=h5py.File)
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_init(self, mock_h5py_file):
         """Test ImarisReader initialization"""
@@ -34,7 +34,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(reader._handle, self.mock_h5_file)
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_context_manager(self, mock_h5py_file):
         """Test ImarisReader as context manager"""
@@ -46,7 +46,7 @@ class TestImarisReader(unittest.TestCase):
         self.mock_h5_file.close.assert_called_once()
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_repr(self, mock_h5py_file):
         """Test ImarisReader __repr__"""
@@ -60,7 +60,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertIn("open", repr_str)
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_shape(self, mock_h5py_file):
         """Test get_shape method"""
@@ -77,7 +77,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(shape, (100, 200, 300))
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_metadata_shape(self, mock_h5py_file):
         """Test get_metadata_shape method"""
@@ -98,7 +98,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(shape, (100, 200, 300))
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_voxel_size(self, mock_h5py_file):
         """Test get_voxel_size method"""
@@ -130,7 +130,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertAlmostEqual(voxel_size[2], 1.0)  # X
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_origin(self, mock_h5py_file):
         """Test get_origin method"""
@@ -150,7 +150,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(origin, [30.5, 20.5, 10.5])  # [Z, Y, X]
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_extent(self, mock_h5py_file):
         """Test get_extent method"""
@@ -173,7 +173,7 @@ class TestImarisReader(unittest.TestCase):
         "aind_exaspim_data_transformation.compress.imaris_to_zarr.da.from_array"
     )
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_as_dask_array(self, mock_h5py_file, mock_from_array):
         """Test as_dask_array method"""
@@ -196,7 +196,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(result, mock_dask_array)
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_chunks(self, mock_h5py_file):
         """Test get_chunks method"""
@@ -212,7 +212,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(chunks, (32, 64, 128))
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_dtype(self, mock_h5py_file):
         """Test get_dtype method"""
@@ -228,7 +228,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(dtype, np.dtype(np.uint16))
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_n_levels_property(self, mock_h5py_file):
         """Test n_levels property"""
@@ -251,7 +251,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertEqual(n_levels, 3)
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_close(self, mock_h5py_file):
         """Test close method"""
@@ -268,7 +268,7 @@ class TestImarisReader(unittest.TestCase):
         reader.close()
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_require_handle_raises_when_closed(self, mock_h5py_file):
         """Test _require_handle raises RuntimeError when file is closed"""
@@ -283,7 +283,7 @@ class TestImarisReader(unittest.TestCase):
         self.assertIn("closed", str(context.exception))
 
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.h5py.File"
+        "aind_exaspim_data_transformation.utils.io_utils.h5py.File"
     )
     def test_get_dask_pyramid_missing_dataset(self, mock_h5py_file):
         """Test get_dask_pyramid raises error for missing dataset"""

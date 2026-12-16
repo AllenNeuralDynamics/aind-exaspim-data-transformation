@@ -296,13 +296,18 @@ class TestComputeContrastLimits(unittest.TestCase):
     """Tests for compute_contrast_limits helpers."""
 
     @patch(
-        "aind_exaspim_data_transformation.utils.io_utils.ImarisReader"
+        "aind_exaspim_data_transformation.utils.readers.ImarisReader"
     )
     def test_compute_contrast_limits_ignores_zeros(self, mock_reader_cls):
         import numpy as np
 
+        from aind_exaspim_data_transformation.utils.io_utils import (
+            ImarisReader,
+        )
+
         reader = MagicMock()
         reader.n_levels = 3
+        reader.level_data_path.side_effect = ImarisReader.level_data_path
         # Coarsest level (index 2) is the first that fits the voxel budget.
         reader.get_true_shape_for_level.side_effect = (
             lambda lvl: (1000, 1000, 1000) if lvl < 2 else (1, 2, 3)
@@ -323,7 +328,7 @@ class TestComputeContrastLimits(unittest.TestCase):
         self.assertIn("ResolutionLevel 2", args[0])
 
     @patch(
-        "aind_exaspim_data_transformation.utils.io_utils.ImarisReader"
+        "aind_exaspim_data_transformation.utils.readers.ImarisReader"
     )
     def test_compute_contrast_limits_high_gt_low(self, mock_reader_cls):
         import numpy as np
