@@ -85,7 +85,10 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "^from .* import .*",
     "^import .*",
-    "pragma: no cover"
+    "pragma: no cover",
+    # Protocol / stub method bodies never execute.
+    "^\\s*\\.\\.\\.$",
+    ": \\.\\.\\.  # noqa",
 ]
 fail_under = 80
 

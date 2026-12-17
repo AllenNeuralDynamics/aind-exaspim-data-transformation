@@ -1,6 +1,6 @@
 """Init package"""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __authors__ = ["Carson Berry"]
 __author_emails__ = [
     "carson.berry@alleninstitute.org",
