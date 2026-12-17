@@ -28,7 +28,8 @@ CHUNKS = (8, 16, 16)
 
 
 def _write_array(path: Path, data: np.ndarray, chunks=CHUNKS) -> None:
-    """Write a 4D array as a Zarr v3 array at ``path``."""
+    """Write a 4D or 5D array as a Zarr v3 array at ``path``."""
+    lead = [1] * (data.ndim - len(chunks))
     store = ts.open(
         {
             "driver": "zarr3",
@@ -38,7 +39,7 @@ def _write_array(path: Path, data: np.ndarray, chunks=CHUNKS) -> None:
                 "data_type": str(data.dtype),
                 "chunk_grid": {
                     "name": "regular",
-                    "configuration": {"chunk_shape": [1, *chunks]},
+                    "configuration": {"chunk_shape": [*lead, *chunks]},
                 },
             },
         },
@@ -61,32 +62,39 @@ def make_ome_zarr(
     """Build a small OME-Zarr 0.5 store and return its level-0 data."""
     root.mkdir(parents=True)
     axes = axes or ["c", "z", "y", "x"]
-    shape = (n_channels, *BASE_SHAPE)
+    # Extra leading axes (e.g. "t") get size 1 and identity transforms.
+    lead = max(len(axes) - 4, 0)
+    scale = (1.0,) * lead + tuple(scale)
+    translation = (0.0,) * lead + tuple(translation)
+    shape = (1,) * lead + (n_channels, *BASE_SHAPE)
     base = np.arange(np.prod(shape), dtype=np.uint16).reshape(shape)
+    n_fixed = lead + 1
     datasets = []
     for lvl in range(n_levels):
         factor = 2**lvl
-        _write_array(root / str(lvl), base[:, ::factor, ::factor, ::factor])
+        _write_array(root / str(lvl), base[..., ::factor, ::factor, ::factor])
         datasets.append(
             {
                 "path": str(lvl),
                 "coordinateTransformations": [
                     {
                         "type": "scale",
-                        "scale": [scale[0]] + [s * factor for s in scale[1:]],
+                        "scale": list(scale[:n_fixed])
+                        + [s * factor for s in scale[n_fixed:]],
                     },
                     {"type": "translation", "translation": list(translation)},
                 ],
             }
         )
+    axis_types = {"c": "channel", "t": "time"}
     multiscale: Dict[str, Any] = {
         "axes": [
-            {"name": name, "type": "channel" if name == "c" else "space"}
+            {"name": name, "type": axis_types.get(name, "space")}
             for name in axes
         ],
         "datasets": datasets,
     }
-    for axis in multiscale["axes"][1:]:
+    for axis in multiscale["axes"][-3:]:
         if unit is not None:
             axis["unit"] = unit
     if multiscale_transforms is not None:
@@ -98,7 +106,7 @@ def make_ome_zarr(
             {"zarr_format": 3, "node_type": "group", "attributes": attributes}
         )
     )
-    return base[0]
+    return base[(0,) * n_fixed]
 
 
 @pytest.fixture
@@ -221,11 +229,51 @@ class TestOmeZarrV3Reader:
         path = tmp_path / "t.ome.zarr"
         make_ome_zarr(path, n_levels=1, n_channels=2)
         with OmeZarrV3Reader(str(path)) as reader:
+            with pytest.raises(ValueError, match=r"Expected a \(1, Z"):
+                reader.get_shape()
+
+    def test_tczyx_store(self, tmp_path: Path) -> None:
+        """Stores with t, c, z, y, x axes read as 3D (Z, Y, X)."""
+        path = tmp_path / "t.ome.zarr"
+        expected = make_ome_zarr(path, axes=["t", "c", "z", "y", "x"])
+        with OmeZarrV3Reader(str(path)) as reader:
+            assert reader.get_shape() == BASE_SHAPE
+            assert reader.get_chunks() == CHUNKS
+            assert reader.get_voxel_size() == ([2.0, 0.75, 0.75], b"um")
+            assert reader.get_origin() == [10.0, 20.0, 30.0]
+            region = (slice(2, 9), slice(0, 17), slice(5, 40))
+            np.testing.assert_array_equal(
+                reader.read_block(region), expected[region]
+            )
+            np.testing.assert_array_equal(
+                reader.get_dask_pyramid(2)[1].compute(),
+                expected[::2, ::2, ::2],
+            )
+
+    def test_tczyx_rejects_multichannel(self, tmp_path: Path) -> None:
+        """5D arrays with more than one channel are rejected."""
+        path = tmp_path / "t.ome.zarr"
+        make_ome_zarr(
+            path, n_levels=1, n_channels=2, axes=["t", "c", "z", "y", "x"]
+        )
+        with OmeZarrV3Reader(str(path)) as reader:
+            with pytest.raises(ValueError, match=r"Expected a \(1, 1, Z"):
+                reader.get_shape()
+
+    def test_rejects_rank_mismatch(self, tmp_path: Path) -> None:
+        """Arrays whose rank disagrees with the declared axes are rejected."""
+        path = tmp_path / "t.ome.zarr"
+        make_ome_zarr(path, n_levels=1)
+        meta = json.loads((path / "zarr.json").read_text())
+        axes = meta["attributes"]["ome"]["multiscales"][0]["axes"]
+        axes.insert(0, {"name": "t", "type": "time"})
+        (path / "zarr.json").write_text(json.dumps(meta))
+        with OmeZarrV3Reader(str(path)) as reader:
             with pytest.raises(ValueError, match="Expected a"):
                 reader.get_shape()
 
     def test_rejects_wrong_axes(self, tmp_path: Path) -> None:
-        """Stores whose axes are not c, z, y, x are rejected."""
+        """Stores whose axes are not (t,) c, z, y, x are rejected."""
         path = tmp_path / "t.ome.zarr"
         make_ome_zarr(path, n_levels=1, axes=["t", "z", "y", "x"])
         with pytest.raises(ValueError, match="Expected axes"):

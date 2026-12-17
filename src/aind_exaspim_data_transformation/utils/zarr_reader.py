@@ -16,7 +16,8 @@ from aind_exaspim_data_transformation.utils.io_utils import (
     iter_superchunks_from,
 )
 
-EXPECTED_AXES = ["c", "z", "y", "x"]
+# Accepted axis layouts. Leading non-spatial axes must have size 1.
+SUPPORTED_AXES = (["c", "z", "y", "x"], ["t", "c", "z", "y", "x"])
 
 # Conversion factors from OME-NGFF space units to micrometers.
 _UNIT_TO_UM: Dict[Optional[str], float] = {
@@ -31,8 +32,9 @@ _UNIT_TO_UM: Dict[Optional[str], float] = {
 
 class _ChannelView:
     """
-    Array-like 3D (Z, Y, X) view of channel 0 of a 4D TensorStore.
+    Array-like 3D (Z, Y, X) view of a 4D or 5D TensorStore.
 
+    Leading non-spatial axes (``c`` or ``t, c``) are indexed at 0.
     Exposes ``shape``, ``dtype``, ``ndim`` and NumPy-returning
     ``__getitem__`` so it can back ``dask.array.from_array`` and the
     shared block iterators.
@@ -40,14 +42,15 @@ class _ChannelView:
 
     def __init__(self, store: ts.TensorStore):
         self._store = store
-        self.shape: Tuple[int, ...] = tuple(int(s) for s in store.shape[1:])
+        self._lead: Tuple[int, ...] = (0,) * (store.rank - 3)
+        self.shape: Tuple[int, ...] = tuple(int(s) for s in store.shape[-3:])
         self.dtype = np.dtype(store.dtype.numpy_dtype)
         self.ndim = 3
 
     def __getitem__(self, key: Any) -> np.ndarray:
         if not isinstance(key, tuple):
             key = (key,)
-        return np.asarray(self._store[(0,) + key].read().result())
+        return np.asarray(self._store[self._lead + key].read().result())
 
 
 class OmeZarrV3Reader:
@@ -55,7 +58,8 @@ class OmeZarrV3Reader:
     Reader for single-channel OME-Zarr 0.5 (Zarr v3) tiles.
 
     The store must hold a ``multiscales`` image with axes ``c, z, y, x``
-    and a channel axis of size 1. All public methods return 3D (Z, Y, X)
+    or ``t, c, z, y, x`` whose non-spatial axes have size 1. All public
+    methods return 3D (Z, Y, X)
     data so the reader is interchangeable with
     :class:`~aind_exaspim_data_transformation.utils.io_utils.ImarisReader`.
 
@@ -327,7 +331,7 @@ class OmeZarrV3Reader:
         """Return the (Z, Y, X) read-chunk shape of a level."""
         store = self._view(data_path)._store
         read_chunk = store.chunk_layout.read_chunk.shape
-        return tuple(int(c) for c in read_chunk[1:])
+        return tuple(int(c) for c in read_chunk[-3:])
 
     def get_dtype(self, data_path: Optional[str] = None) -> np.dtype:
         """Return the dtype of a level (default level 0)."""
@@ -388,7 +392,7 @@ class OmeZarrV3Reader:
         return self._views[data_path]
 
     def _open_level(self, data_path: str) -> _ChannelView:
-        """Open a level array and validate its channel axis."""
+        """Open a level array and validate its non-spatial axes."""
         level_dir = self._root / data_path
         if not (level_dir / "zarr.json").is_file():
             raise MissingDatasetError(f"Array not found: {level_dir}")
@@ -400,28 +404,33 @@ class OmeZarrV3Reader:
             open=True,
             read=True,
         ).result()
-        if store.rank != 4 or store.shape[0] != 1:
+        n_lead = len(self._multiscale["axes"]) - 3
+        if store.rank != n_lead + 3 or any(
+            int(s) != 1 for s in store.shape[:n_lead]
+        ):
+            expected = ", ".join(["1"] * n_lead + ["Z", "Y", "X"])
             raise ValueError(
-                f"Expected a (1, Z, Y, X) array at {level_dir}, "
+                f"Expected a ({expected}) array at {level_dir}, "
                 f"got shape {tuple(store.shape)}"
             )
         return _ChannelView(store)
 
     def _level0_transform(self) -> Tuple[List[float], List[float]]:
         """Return level-0 (scale, translation) in µm for Z, Y, X."""
+        ndim = len(self._multiscale["axes"])
         ds_scale, ds_trans = _parse_transforms(
-            self._datasets[0].get("coordinateTransformations", [])
+            self._datasets[0].get("coordinateTransformations", []), ndim
         )
         ms_scale, ms_trans = _parse_transforms(
-            self._multiscale.get("coordinateTransformations", [])
+            self._multiscale.get("coordinateTransformations", []), ndim
         )
         # world = ms_scale * (ds_scale * index + ds_trans) + ms_trans
         scale = [m * d for m, d in zip(ms_scale, ds_scale)]
         trans = [m * d + t for m, d, t in zip(ms_scale, ds_trans, ms_trans)]
         factors = self._unit_factors
         return (
-            [float(v * f) for v, f in zip(scale[1:], factors)],
-            [float(v * f) for v, f in zip(trans[1:], factors)],
+            [float(v * f) for v, f in zip(scale[-3:], factors)],
+            [float(v * f) for v, f in zip(trans[-3:], factors)],
         )
 
 
@@ -462,9 +471,9 @@ def _load_multiscale(root: Path) -> Dict[str, Any]:
         raise ValueError(f"No OME 'multiscales' metadata in {root}")
     multiscale = multiscales[0]
     axes = [str(a.get("name", "")).lower() for a in multiscale["axes"]]
-    if axes != EXPECTED_AXES:
+    if axes not in SUPPORTED_AXES:
         raise ValueError(
-            f"Expected axes {EXPECTED_AXES} in {root}, got {axes}"
+            f"Expected axes in {list(SUPPORTED_AXES)} in {root}, got {axes}"
         )
     if not multiscale.get("datasets"):
         raise ValueError(f"No multiscale datasets declared in {root}")
@@ -474,7 +483,7 @@ def _load_multiscale(root: Path) -> Dict[str, Any]:
 def _axis_unit_factors(axes: List[Dict[str, Any]]) -> List[float]:
     """Return µm conversion factors for the Z, Y, X axes."""
     factors = []
-    for axis in axes[1:]:
+    for axis in axes[-3:]:
         unit = axis.get("unit")
         if unit not in _UNIT_TO_UM:
             raise ValueError(f"Unsupported spatial unit: {unit!r}")
@@ -483,11 +492,11 @@ def _axis_unit_factors(axes: List[Dict[str, Any]]) -> List[float]:
 
 
 def _parse_transforms(
-    transforms: List[Dict[str, Any]],
+    transforms: List[Dict[str, Any]], ndim: int
 ) -> Tuple[List[float], List[float]]:
-    """Return 4D (scale, translation), defaulting to identity."""
-    scale = [1.0] * len(EXPECTED_AXES)
-    translation = [0.0] * len(EXPECTED_AXES)
+    """Return ``ndim``-D (scale, translation), defaulting to identity."""
+    scale = [1.0] * ndim
+    translation = [0.0] * ndim
     for transform in transforms:
         if transform.get("type") == "scale":
             scale = [float(v) for v in transform["scale"]]

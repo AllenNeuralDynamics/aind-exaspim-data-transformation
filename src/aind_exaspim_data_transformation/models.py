@@ -132,8 +132,9 @@ class ImarisJobSettings(BasicJobSettings):
         default="auto",
         description=(
             "Format of the input tiles. 'imaris' = .ims (or .h5) files. "
-            "'zarr' = OME-Zarr 0.5 (Zarr v3) stores with CZYX axes and a "
-            "single channel. 'auto' = use Imaris files if present, "
+            "'zarr' = OME-Zarr 0.5 (Zarr v3) stores with CZYX or TCZYX "
+            "axes and a single channel/timepoint. 'auto' = use Imaris files "
+            "if present, "
             "otherwise Zarr v3 stores. Zarr input is not supported by the "
             "legacy writer (partition_mode='file' with "
             "use_tensorstore=False)."
