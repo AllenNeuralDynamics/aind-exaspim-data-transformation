@@ -39,9 +39,9 @@ from numcodecs import Blosc
 from aind_exaspim_data_transformation.compress.omezarr_metadata import (
     write_ome_ngff_metadata,
 )
-from aind_exaspim_data_transformation.utils.io_utils import (
+from aind_exaspim_data_transformation.utils.io_utils import (  # noqa: F401
     ImarisReader,
-    MissingDatasetError,
+    MissingDatasetError,  # re-exported for backward compatibility
 )
 from aind_exaspim_data_transformation.utils.readers import (
     open_tile_reader,
@@ -364,7 +364,8 @@ def enumerate_shard_indices(
     Examples
     --------
     >>> enumerate_shard_indices((512, 512, 512), (256, 256, 256))
-    [(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1), (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)]
+    [(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1),
+     (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)]
     """
     grid = compute_shard_grid(data_shape, shard_shape)
     indices: List[Tuple[int, int, int]] = []
@@ -395,7 +396,8 @@ def process_single_shard(
     imaris_path : str
         Path to the input tile (Imaris file or Zarr v3 store).
     output_spec : Dict[str, Any]
-        TensorStore specification for the output Zarr store (without create/delete).
+        TensorStore specification for the output Zarr store
+        (without create/delete).
     shard_index : Tuple[int, int, int]
         Index of the shard to process (Z, Y, X).
     shard_shape : Tuple[int, int, int]
@@ -432,8 +434,6 @@ def process_single_shard(
     slices_3d = shard_index_to_slices(shard_index, shard_shape, data_shape)
 
     # Read the shard data from Imaris
-    shape_3d: Tuple[int, int, int]
-
     with open_tile_reader(imaris_path) as reader:
         if data_path is None:
             data_path = reader.level_data_path(0)
@@ -510,7 +510,9 @@ def create_shard_tasks(
     ...     shard_shape=(256, 256, 256),
     ... )
     >>> # Submit to Dask:
-    >>> futures = [client.submit(process_single_shard, **task) for task in tasks]
+    >>> futures = [
+    ...     client.submit(process_single_shard, **task) for task in tasks
+    ... ]
     """
     shard_indices_list: List[Tuple[int, ...]] = (
         shard_indices
@@ -1521,10 +1523,12 @@ def imaris_to_zarr_distributed(
     origin: Optional[List[float]] = None,
 ) -> str:
     """
-    Convert an Imaris file to OME-Zarr using distributed shard-per-worker processing.
+    Convert an Imaris file to OME-Zarr using distributed shard-per-worker
+    processing.
 
-    This function is optimized for large-scale distributed processing where each
-    worker independently reads and writes exactly one shard at a time. This design:
+    This function is optimized for large-scale distributed processing where
+    each worker independently reads and writes exactly one shard at a time.
+    This design:
 
     - Minimizes memory per worker (only one shard in memory at a time)
     - Maximizes parallelism (workers don't compete for reads or writes)
@@ -1576,7 +1580,8 @@ def imaris_to_zarr_distributed(
     bucket_name : Optional[str]
         S3 bucket name for cloud storage. If None, writes locally.
     dask_client : Optional[Any]
-        Dask distributed client. If None, processes sequentially (useful for testing).
+        Dask distributed client. If None, processes sequentially (useful for
+        testing).
 
     Returns
     -------
@@ -1624,10 +1629,12 @@ def imaris_to_zarr_distributed(
         f"Starting distributed Imaris to Zarr conversion: {imaris_path}"
     )
     logger.debug(
-        "Distributed args: output_path=%s voxel_size=%s chunk_shape=%s shard_shape=%s "
-        "n_lvls=%s scale_factor=%s downsample_mode=%s channel_name=%s stack_name=%s "
-        "codec=%s codec_level=%s bucket_name=%s dask_client=%s shard_indices=%s "
-        "translate_pyramid_levels=%s partition_to_process=%s num_of_partitions=%s",
+        "Distributed args: output_path=%s voxel_size=%s chunk_shape=%s "
+        "shard_shape=%s n_lvls=%s scale_factor=%s downsample_mode=%s "
+        "channel_name=%s stack_name=%s codec=%s codec_level=%s "
+        "bucket_name=%s dask_client=%s shard_indices=%s "
+        "translate_pyramid_levels=%s partition_to_process=%s "
+        "num_of_partitions=%s",
         output_path,
         voxel_size,
         chunk_shape,
@@ -1902,7 +1909,8 @@ def imaris_to_zarr_distributed(
             "No Dask client - processing sequentially (per worker subset)"
         )
         logger.debug(
-            "Sequential execution: tasks=%s partition_to_process=%s num_of_partitions=%s",
+            "Sequential execution: tasks=%s partition_to_process=%s "
+            "num_of_partitions=%s",
             len(tasks),
             partition_to_process,
             num_of_partitions,
@@ -2030,7 +2038,8 @@ def imaris_to_zarr_distributed(
             n_lvls - 1,
         )
         logger.debug(
-            "Downsample config: scale_factor=%s mode=%s shard_shape_5d=%s chunk_shape_5d=%s",
+            "Downsample config: scale_factor=%s mode=%s shard_shape_5d=%s "
+            "chunk_shape_5d=%s",
             scale_factor,
             downsample_mode,
             shard_shape_5d,
@@ -2056,7 +2065,8 @@ def imaris_to_zarr_distributed(
     # exactly once per tile. Under shard-level partitioning each worker only
     # processes a subset of a tile's base-level shards, and small tiles may
     # never be touched by worker 0. To guarantee coverage without a single
-    # point of failure, the worker that owns the base-origin shard ``(0, 0, 0)``
+    # point of failure, the worker that owns the base-origin shard
+    # ``(0, 0, 0)``
     # writes the metadata: every tile has exactly one such shard, assigned to
     # exactly one worker. ``base_shard_indices`` resolves to the full shard
     # list when no subset was supplied (whole-tile conversion), so it also

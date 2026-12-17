@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple, cast
+from typing import Any, Iterator, List, Optional, Tuple, cast
 
 import dask.array as da
 import h5py
@@ -259,7 +258,9 @@ class ImarisReader:
         Examples
         --------
         >>> with ImarisReader("image.ims") as reader:
-        ...     block = reader.read_block((slice(0, 256), slice(0, 256), slice(0, 256)))
+        ...     block = reader.read_block(
+        ...         (slice(0, 256), slice(0, 256), slice(0, 256))
+        ...     )
         """
         return self._get_dataset(data_path)[slices]
 
@@ -270,19 +271,21 @@ class ImarisReader:
         data_path: str = DEFAULT_DATA_PATH,
     ) -> Iterator[Tuple[Tuple[slice, ...], np.ndarray]]:
         """
-        Load superchunks and yield smaller blocks for efficient worker distribution.
+        Load superchunks and yield smaller blocks for worker distribution.
 
-        This method optimizes I/O by reading larger contiguous regions (superchunks)
-        aligned to Imaris native chunks, then yielding smaller worker-sized blocks
-        from the loaded data. This amortizes HDF5 overhead and reduces redundant
-        reads when multiple workers need adjacent data.
+        This method optimizes I/O by reading larger contiguous regions
+        (superchunks) aligned to Imaris native chunks, then yielding smaller
+        worker-sized blocks from the loaded data. This amortizes HDF5
+        overhead and reduces redundant reads when multiple workers need
+        adjacent data.
 
         Parameters
         ----------
         superchunk_shape : Tuple[int, int, int]
             Shape of the superchunk to load at once (Z, Y, X).
-            Should be a multiple of the native Imaris chunk size (32, 128, 128)
-            for optimal I/O. Typical values: (256, 512, 512) or (512, 512, 512).
+            Should be a multiple of the native Imaris chunk size
+            (32, 128, 128) for optimal I/O. Typical values: (256, 512, 512)
+            or (512, 512, 512).
         yield_shape : Tuple[int, int, int]
             Shape of each block to yield to workers (Z, Y, X).
             Typically matches the output shard size, e.g., (256, 256, 256).

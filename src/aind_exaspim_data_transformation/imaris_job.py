@@ -17,7 +17,6 @@ from packaging import version
 from aind_exaspim_data_transformation.compress.imaris_to_zarr import (
     enumerate_shard_indices,
     imaris_to_zarr_distributed,
-    imaris_to_zarr_parallel,
     imaris_to_zarr_translate_pyramid,
     imaris_to_zarr_writer,
 )
@@ -618,7 +617,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         # transform. Per-tile resolution is preferred and resolved inside
         # the loop below so multi-channel datasets with different
         # resolutions get distinct ``zarr.json`` scale transforms.
-        # acquisition.json lives one level above the input_source (exaSPIM) folder
+        # acquisition.json lives one level above the input_source (exaSPIM)
+        # folder
         acquisition_path = input_source_path.parent.joinpath(
             "acquisition.json"
         )
@@ -683,8 +683,9 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
             logging.info(msg)
 
             if self.job_settings.use_tensorstore:
-                # Use TensorStore-based distributed writer (Zarr v3 with sharding)
-                # Each worker independently reads and writes one shard at a time
+                # Use TensorStore-based distributed writer (Zarr v3 with
+                # sharding). Each worker independently reads and writes one
+                # shard at a time.
                 if self.job_settings.translate_imaris_pyramid:
                     # Translate existing Imaris pyramid levels (faster)
                     logging.info(
@@ -736,7 +737,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
 
                     logging.info(
                         "Using distributed worker-centric writer "
-                        f"(shard-per-worker, workers={self.job_settings.dask_workers})"
+                        "(shard-per-worker, "
+                        f"workers={self.job_settings.dask_workers})"
                     )
 
                     try:
@@ -891,9 +893,7 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
                 ContentType="application/json",
             )
 
-            logging.info(
-                "Neuroglancer state uploaded to %s", s3_json_uri
-            )
+            logging.info("Neuroglancer state uploaded to %s", s3_json_uri)
             logging.info("Neuroglancer viewer URL: %s", viewer_url)
 
         except (
@@ -1104,7 +1104,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         # fallback. The per-tile lookup happens inside
         # ``_process_file_shards`` so each channel/tile can carry its own
         # scale transform in the written zarr.json.
-        # acquisition.json lives one level above the input_source (exaSPIM) folder
+        # acquisition.json lives one level above the input_source (exaSPIM)
+        # folder
         acquisition_path = Path(
             self.job_settings.input_source
         ).parent.joinpath("acquisition.json")
@@ -1201,10 +1202,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         # acquisition value → Imaris file metadata.
         voxel_size_zyx: Optional[List[float]] = None
         if acquisition_path is not None:
-            voxel_size_zyx = (
-                self._get_tile_voxel_resolution_from_acquisition(
-                    acquisition_path, stack_path.name
-                )
+            voxel_size_zyx = self._get_tile_voxel_resolution_from_acquisition(
+                acquisition_path, stack_path.name
             )
         if voxel_size_zyx is None:
             voxel_size_zyx = dataset_voxel_size_zyx

@@ -402,7 +402,8 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertIsNone(result)
 
     @patch(
-        "aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_distributed"
+        "aind_exaspim_data_transformation.imaris_job."
+        "imaris_to_zarr_distributed"
     )
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
     def test_write_stacks_per_tile_resolution_distinct_per_channel(
@@ -487,7 +488,8 @@ class TestImarisCompressionJob(unittest.TestCase):
         )
 
     @patch(
-        "aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_distributed"
+        "aind_exaspim_data_transformation.imaris_job."
+        "imaris_to_zarr_distributed"
     )
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
     def test_write_stacks_falls_back_to_dataset_resolution(
@@ -850,7 +852,8 @@ class TestImarisCompressionJob(unittest.TestCase):
         mock_shard.assert_called_once_with([])
 
     @patch(
-        "aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_distributed"
+        "aind_exaspim_data_transformation.imaris_job."
+        "imaris_to_zarr_distributed"
     )
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
     def test_write_stacks_with_tensorstore(
@@ -909,7 +912,8 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertEqual(kwargs["shard_shape"], (256, 256, 256))
 
     @patch(
-        "aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_distributed"
+        "aind_exaspim_data_transformation.imaris_job."
+        "imaris_to_zarr_distributed"
     )
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
     def test_write_stacks_tensorstore_with_s3(
@@ -957,7 +961,8 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertEqual(kwargs["bucket_name"], "my-bucket")
 
     @patch(
-        "aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_translate_pyramid"
+        "aind_exaspim_data_transformation.imaris_job."
+        "imaris_to_zarr_translate_pyramid"
     )
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
     def test_write_stacks_with_translate_pyramid(
@@ -1057,7 +1062,8 @@ class TestImarisCompressionJob(unittest.TestCase):
         mock_writer.assert_called_once()
 
     @patch(
-        "aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_distributed"
+        "aind_exaspim_data_transformation.imaris_job."
+        "imaris_to_zarr_distributed"
     )
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
     def test_write_stacks_with_dask_workers(
@@ -1126,7 +1132,8 @@ class TestImarisCompressionJob(unittest.TestCase):
         mock_cluster.close.assert_called_once()
 
     @patch(
-        "aind_exaspim_data_transformation.imaris_job.imaris_to_zarr_distributed"
+        "aind_exaspim_data_transformation.imaris_job."
+        "imaris_to_zarr_distributed"
     )
     @patch("aind_exaspim_data_transformation.imaris_job.Path")
     def test_write_stacks_dask_import_error(
@@ -1205,7 +1212,7 @@ class TestImarisCompressionJob(unittest.TestCase):
             with patch.object(
                 job, "_upload_derivatives_folder"
             ) as mock_upload:
-                with patch.object(job, "_write_stacks") as mock_write:
+                with patch.object(job, "_write_stacks"):
                     mock_get_list.return_value = [
                         ["file1.ims"],
                         ["file2.ims"],
@@ -1235,7 +1242,7 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertEqual(result[0].name, "tile_001.ims")
 
     def test_single_tile_upload_partitioned_paths(self):
-        """Test single_tile_upload filters to first tile in file partition mode"""
+        """Test single_tile_upload keeps first tile in file partition mode"""
         with tempfile.TemporaryDirectory() as tmp:
             _touch_tiles(tmp, ["tile_002.ims", "tile_003.ims", "tile_001.ims"])
             settings = ImarisJobSettings(
@@ -1260,7 +1267,7 @@ class TestImarisCompressionJob(unittest.TestCase):
         self.assertEqual(len(result[3]), 0)
 
     def test_backward_compatibility_multi_tile(self):
-        """Test default behavior processes all tiles (backward compatibility)"""
+        """Test default behavior processes all tiles (backward compat)"""
         with tempfile.TemporaryDirectory() as tmp:
             _touch_tiles(tmp, ["tile_001.ims", "tile_002.ims", "tile_003.ims"])
             settings = ImarisJobSettings(
@@ -1444,7 +1451,7 @@ class TestJobEntrypoint(unittest.TestCase):
 
 
 class TestGetTileTranslationFromAcquisition(unittest.TestCase):
-    """Tests for ImarisCompressionJob._get_tile_translation_from_acquisition."""
+    """Tests for ImarisCompressionJob tile translation lookup."""
 
     # Minimal acquisition.json payload covering schema v1.x
     _ACQ_CONFIG = {
@@ -1494,7 +1501,6 @@ class TestGetTileTranslationFromAcquisition(unittest.TestCase):
     def _make_acq_path(self, tmp_path, config=None):
         """Write config to a temporary acquisition.json and return its Path."""
         import json
-        import tempfile
 
         acq_file = Path(tmp_path) / "acquisition.json"
         with open(acq_file, "w") as f:

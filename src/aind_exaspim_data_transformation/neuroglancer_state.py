@@ -36,10 +36,10 @@ _MAX_RETAINED_VOXELS = 2_000_000
 _WAVELENGTH_TO_HEX: Dict[int, str] = {
     405: "ff00ff",  # violet
     445: "0000ff",  # blue
-    488: "00F7FF",  # cyan 
+    488: "00F7FF",  # cyan
     514: "00ff80",  # cyan-green
     532: "80ff00",  # yellow-green
-    561: "C6FF00",  # yellow-green 
+    561: "C6FF00",  # yellow-green
     594: "ff8000",  # orange
     638: "ff0000",  # red
     647: "ff0000",  # red
@@ -105,9 +105,7 @@ def _wavelength_from_filename(file_name: str) -> int:
     return int(match.group(1)) if match else 0
 
 
-def _resolve_tile_wavelength(
-    metadata_wavelength: Any, file_name: str
-) -> int:
+def _resolve_tile_wavelength(metadata_wavelength: Any, file_name: str) -> int:
     """Resolve a tile's wavelength from metadata, falling back to the name.
 
     Parameters
@@ -655,9 +653,7 @@ def compute_contrast_limits_by_channel(
     limits: Dict[int, Tuple[float, float]] = {}
 
     for wavelength_nm, tiles in tiles_by_channel.items():
-        selected = _select_representative_tiles(
-            tiles, max_tiles_per_channel
-        )
+        selected = _select_representative_tiles(tiles, max_tiles_per_channel)
         samples: List[np.ndarray] = []
         for tile in selected:
             tile_path = source_dir / tile.get("file_name", "")
@@ -670,9 +666,7 @@ def compute_contrast_limits_by_channel(
                 continue
             try:
                 samples.append(
-                    _sample_intensities(
-                        str(tile_path), max_sample_voxels
-                    )
+                    _sample_intensities(str(tile_path), max_sample_voxels)
                 )
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 logger.warning(
@@ -774,9 +768,9 @@ def _parse_tiles_schema_v1(
         # or flat on the tile itself (others). Try both, then fall back to
         # the ``_ch_<nm>`` token in the file name.
         channel = tile.get("channel", {})
-        metadata_wavelength = channel.get(
+        metadata_wavelength = channel.get("excitation_wavelength") or tile.get(
             "excitation_wavelength"
-        ) or tile.get("excitation_wavelength")
+        )
         wavelength = _resolve_tile_wavelength(metadata_wavelength, file_name)
 
         # Parse coordinate transformations
@@ -877,9 +871,7 @@ def _parse_tiles_schema_v2(
                     metadata_wavelength, file_name
                 )
 
-                transforms = image.get(
-                    "image_to_acquisition_transform", []
-                )
+                transforms = image.get("image_to_acquisition_transform", [])
 
                 # Voxel sizes from scale
                 if voxel_sizes_um is None:
