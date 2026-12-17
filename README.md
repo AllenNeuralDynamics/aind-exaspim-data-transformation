@@ -4,7 +4,7 @@
 ![Code Style](https://img.shields.io/badge/code%20style-black-black)
 [![semantic-release: angular](https://img.shields.io/badge/semantic--release-angular-e10079?logo=semantic-release)](https://github.com/semantic-release/semantic-release)
 ![Interrogate](https://img.shields.io/badge/interrogate-90.8%25-brightgreen)
-![Coverage](https://img.shields.io/badge/coverage-83%25-yellow)
+![Coverage](https://img.shields.io/badge/coverage-94%25-brightgreen)
 ![Python](https://img.shields.io/badge/python->=3.12-blue?logo=python)
 
 ## Usage
@@ -46,6 +46,49 @@ uv sync
 ```
 
 ## Features
+
+### Input Formats
+
+The job converts tiles from either of two input formats into sharded
+OME-Zarr 0.5 (Zarr v3). Select the format with the `input_format` setting:
+
+| `input_format` | Tiles discovered under `input_source` |
+|---|---|
+| `auto` (default) | Imaris files if any exist, otherwise Zarr v3 stores |
+| `imaris` | `*.ims` files (searched recursively); `*.h5` only if no `.ims` exist |
+| `zarr` | Top-level `*.zarr` / `*.ome.zarr` directories containing a Zarr v3 `zarr.json` |
+
+**Zarr v3 input requirements**:
+- OME-Zarr 0.5 multiscales metadata, either under `attributes.ome` or
+  directly in `attributes`.
+- Axes `c, z, y, x` or `t, c, z, y, x`, with a single channel and timepoint.
+  Multichannel tiles are rejected.
+- Spatial units in `nanometer`, `micrometer` or `millimeter`. Values are
+  converted to micrometers. Missing units are treated as micrometers.
+- Must be written with the TensorStore writers: `partition_mode="shard"`
+  (the default) or `use_tensorstore=true`. The legacy writer
+  (`partition_mode="file"`, `use_tensorstore=false`) only reads Imaris.
+
+Existing resolution levels are copied rather than recomputed. The output
+store keeps the source tile name (for example
+`tile_000000_ch_561.ome.zarr`). Voxel size and origin are read from
+`acquisition.json` (one level above `input_source`). If it is missing or
+doesn't list the tile, they fall back to the Zarr metadata.
+
+**Configuration**:
+```json
+{
+    "input_source": "/data/<dataset>/SPIM",
+    "output_directory": "/scratch/output",
+    "s3_location": "s3://bucket/<dataset>/SPIM",
+    "num_of_partitions": 16,
+    "partition_to_process": 0,
+    "input_format": "zarr"
+}
+```
+
+See [docs/ZARR_V3_UPLOAD_TEST.md](docs/ZARR_V3_UPLOAD_TEST.md) for the
+end-to-end test against a real exaSPIM tile.
 
 ### Single Tile Upload Mode
 

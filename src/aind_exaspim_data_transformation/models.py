@@ -121,11 +121,25 @@ class ImarisJobSettings(BasicJobSettings):
     partition_mode: Literal["file", "shard"] = Field(
         default="shard",
         description=(
-            "Partitioning granularity. 'file' = legacy round-robin over files. "
-            "'shard' = round-robin over (file, shard_index) tuples for sub-file "
-            "parallelism (required for multi-worker-per-file)."
+            "Partitioning granularity. 'file' = legacy round-robin over "
+            "files. 'shard' = round-robin over (file, shard_index) tuples "
+            "for sub-file parallelism (required for multi-worker-per-file)."
         ),
         title="Partition Mode",
+    )
+
+    input_format: Literal["auto", "imaris", "zarr"] = Field(
+        default="auto",
+        description=(
+            "Format of the input tiles. 'imaris' = .ims (or .h5) files. "
+            "'zarr' = OME-Zarr 0.5 (Zarr v3) stores with CZYX or TCZYX "
+            "axes and a single channel/timepoint. 'auto' = use Imaris files "
+            "if present, "
+            "otherwise Zarr v3 stores. Zarr input is not supported by the "
+            "legacy writer (partition_mode='file' with "
+            "use_tensorstore=False)."
+        ),
+        title="Input Format",
     )
 
     single_tile_upload: bool = Field(
@@ -171,5 +185,18 @@ class ImarisJobSettings(BasicJobSettings):
             raise ValueError(
                 f"partition_to_process ({self.partition_to_process}) must be "
                 f"< num_of_partitions ({self.num_of_partitions})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_input_format(self) -> "ImarisJobSettings":
+        """Reject Zarr input for the legacy (zarr-python v2) writer."""
+        uses_legacy_writer = (
+            self.partition_mode == "file" and not self.use_tensorstore
+        )
+        if self.input_format == "zarr" and uses_legacy_writer:
+            raise ValueError(
+                "input_format='zarr' requires partition_mode='shard' or "
+                "use_tensorstore=True"
             )
         return self

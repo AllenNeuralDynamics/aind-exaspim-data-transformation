@@ -238,7 +238,7 @@ class TestImarisToZarrParallel(unittest.TestCase):
         "_write_zarr_metadata"
     )
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_basic_parallel_conversion(
@@ -321,7 +321,7 @@ class TestImarisToZarrParallel(unittest.TestCase):
         "_write_zarr_metadata"
     )
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_s3_output(
@@ -396,7 +396,7 @@ class TestImarisToZarrParallel(unittest.TestCase):
         "_write_zarr_metadata"
     )
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_voxel_size_extraction(
@@ -568,7 +568,7 @@ class TestProcessSingleShard(unittest.TestCase):
 
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     def test_process_single_shard(self, mock_imaris_reader_cls, mock_ts):
         """Test process_single_shard reads and writes correctly."""
@@ -613,7 +613,7 @@ class TestProcessSingleShard(unittest.TestCase):
 
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     def test_process_single_shard_overrides_create_to_false(
         self, mock_imaris_reader_cls, mock_ts
@@ -663,7 +663,7 @@ class TestProcessSingleShard(unittest.TestCase):
 
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     def test_process_single_shard_defaults_create_false(
         self, mock_imaris_reader_cls, mock_ts
@@ -861,7 +861,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_distributed_sequential_local(
@@ -954,7 +954,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_distributed_with_downsampling(
@@ -1034,7 +1034,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_translate_pyramid_full_coverage_small_tile(
@@ -1082,6 +1082,10 @@ class TestImarisToZarrDistributed(unittest.TestCase):
         mock_reader.get_chunks.return_value = (128, 128, 128)
         mock_reader.get_true_shape_for_level.side_effect = (
             lambda lvl: level_shapes[lvl]
+        )
+        mock_reader.level_data_path.side_effect = (
+            lambda lvl: f"/DataSet/ResolutionLevel {lvl}/TimePoint 0"
+            "/Channel 0/Data"
         )
         mock_reader_cls.return_value.__enter__ = Mock(return_value=mock_reader)
         mock_reader_cls.return_value.__exit__ = Mock(return_value=False)
@@ -1171,7 +1175,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     def test_distributed_with_s3(
         self,
@@ -1241,7 +1245,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     @patch(
@@ -1332,7 +1336,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_distributed_extracts_voxel_size(
@@ -1412,7 +1416,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_distributed_uses_defaults(
@@ -1485,7 +1489,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_metadata_written_by_origin_shard_owner(
@@ -1561,7 +1565,7 @@ class TestImarisToZarrDistributed(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_metadata_skipped_when_not_origin_shard_owner(
@@ -1629,7 +1633,7 @@ class TestProcessSingleShardFunction(unittest.TestCase):
 
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     def test_process_single_shard_basic(self, mock_reader_cls, mock_ts_open):
         """Test process_single_shard reads and writes a shard."""
@@ -1695,7 +1699,7 @@ class TestTranslatePyramidLevels(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_translate_pyramid_creates_zarr_for_each_level(
@@ -1837,7 +1841,7 @@ class TestTranslatePyramidLevels(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     @patch(
@@ -1975,7 +1979,7 @@ class TestTranslatePyramidLevels(unittest.TestCase):
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open")
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_translate_false_uses_downsample_levels(
@@ -2066,7 +2070,7 @@ class TestTranslatePyramidLevels(unittest.TestCase):
         "aind_exaspim_data_transformation.compress.imaris_to_zarr.ts.open"
     )
     @patch(
-        "aind_exaspim_data_transformation.compress.imaris_to_zarr.ImarisReader"
+        "aind_exaspim_data_transformation.compress.imaris_to_zarr.open_tile_reader"
     )
     @patch("aind_exaspim_data_transformation.compress.imaris_to_zarr.Path")
     def test_translate_pyramid_clamps_to_available_levels(

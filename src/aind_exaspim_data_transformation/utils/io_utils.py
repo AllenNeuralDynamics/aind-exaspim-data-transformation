@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple, cast
+from typing import Any, Iterator, List, Optional, Tuple, cast
 
 import dask.array as da
 import h5py
@@ -12,6 +11,102 @@ import numpy as np
 
 class MissingDatasetError(FileNotFoundError):
     """Raised when an expected dataset path is absent in the HDF5 file."""
+
+
+def iter_superchunks_from(
+    dataset: Any,
+    superchunk_shape: Tuple[int, int, int],
+    yield_shape: Tuple[int, int, int],
+) -> Iterator[Tuple[Tuple[slice, ...], np.ndarray]]:
+    """
+    Read superchunks from a 3D dataset and yield smaller blocks.
+
+    Shared implementation behind the readers' ``iter_superchunks`` methods.
+
+    Parameters
+    ----------
+    dataset : Any
+        Object with a 3D ``shape`` whose ``__getitem__`` accepts a tuple
+        of slices and returns a NumPy array.
+    superchunk_shape : Tuple[int, int, int]
+        Shape of each region read at once (Z, Y, X).
+    yield_shape : Tuple[int, int, int]
+        Shape of each yielded block (Z, Y, X). Must evenly divide
+        ``superchunk_shape``.
+
+    Yields
+    ------
+    Tuple[Tuple[slice, ...], np.ndarray]
+        Global slices and the block data.
+
+    Raises
+    ------
+    ValueError
+        If ``yield_shape`` does not evenly divide ``superchunk_shape``.
+    """
+    shape = dataset.shape
+
+    for dim, (sc, ys) in enumerate(zip(superchunk_shape, yield_shape)):
+        if sc % ys != 0:
+            raise ValueError(
+                f"yield_shape[{dim}]={ys} must evenly divide "
+                f"superchunk_shape[{dim}]={sc}"
+            )
+
+    for sc_slices in _iter_grid_slices(shape, superchunk_shape):
+        superchunk_data = dataset[sc_slices]
+        for local_slices in _iter_grid_slices(
+            superchunk_data.shape, yield_shape
+        ):
+            block_data = superchunk_data[local_slices]
+            global_slices = tuple(
+                slice(sc.start + loc.start, sc.start + loc.stop)
+                for sc, loc in zip(sc_slices, local_slices)
+            )
+            yield global_slices, block_data
+
+
+def iter_blocks_from(
+    dataset: Any,
+    block_shape: Tuple[int, int, int],
+) -> Iterator[Tuple[Tuple[slice, ...], np.ndarray]]:
+    """
+    Read a 3D dataset one block at a time.
+
+    Shared implementation behind the readers' ``iter_blocks`` methods.
+
+    Parameters
+    ----------
+    dataset : Any
+        Object with a 3D ``shape`` whose ``__getitem__`` accepts a tuple
+        of slices and returns a NumPy array.
+    block_shape : Tuple[int, int, int]
+        Shape of each block (Z, Y, X).
+
+    Yields
+    ------
+    Tuple[Tuple[slice, ...], np.ndarray]
+        Block slices and the block data.
+    """
+    for slices in _iter_grid_slices(dataset.shape, block_shape):
+        yield slices, dataset[slices]
+
+
+def _iter_grid_slices(
+    shape: Tuple[int, ...], block_shape: Tuple[int, ...]
+) -> Iterator[Tuple[slice, ...]]:
+    """Yield row-major 3D block slices covering ``shape``, clamped."""
+    n_blocks = tuple(math.ceil(s / b) for s, b in zip(shape, block_shape))
+    for z_idx in range(n_blocks[0]):
+        for y_idx in range(n_blocks[1]):
+            for x_idx in range(n_blocks[2]):
+                yield tuple(
+                    slice(
+                        idx * block_shape[d],
+                        min((idx + 1) * block_shape[d], shape[d]),
+                    )
+                    for d, idx in enumerate((z_idx, y_idx, x_idx))
+                )
 
 
 class ImarisReader:
@@ -55,6 +150,23 @@ class ImarisReader:
     def __repr__(self) -> str:
         status = "open" if self._handle is not None else "closed"
         return f"ImarisReader({self.filepath!r}, {status})"
+
+    @staticmethod
+    def level_data_path(level: int) -> str:
+        """
+        Return the HDF5 dataset path for a resolution level.
+
+        Parameters
+        ----------
+        level : int
+            Resolution level index (0 = full resolution).
+
+        Returns
+        -------
+        str
+            HDF5 path for timepoint 0, channel 0 at ``level``.
+        """
+        return f"/DataSet/ResolutionLevel {level}/TimePoint 0/Channel 0/Data"
 
     # -------------------------------------------------------------------------
     # Core data access methods
@@ -146,7 +258,9 @@ class ImarisReader:
         Examples
         --------
         >>> with ImarisReader("image.ims") as reader:
-        ...     block = reader.read_block((slice(0, 256), slice(0, 256), slice(0, 256)))
+        ...     block = reader.read_block(
+        ...         (slice(0, 256), slice(0, 256), slice(0, 256))
+        ...     )
         """
         return self._get_dataset(data_path)[slices]
 
@@ -157,19 +271,21 @@ class ImarisReader:
         data_path: str = DEFAULT_DATA_PATH,
     ) -> Iterator[Tuple[Tuple[slice, ...], np.ndarray]]:
         """
-        Load superchunks and yield smaller blocks for efficient worker distribution.
+        Load superchunks and yield smaller blocks for worker distribution.
 
-        This method optimizes I/O by reading larger contiguous regions (superchunks)
-        aligned to Imaris native chunks, then yielding smaller worker-sized blocks
-        from the loaded data. This amortizes HDF5 overhead and reduces redundant
-        reads when multiple workers need adjacent data.
+        This method optimizes I/O by reading larger contiguous regions
+        (superchunks) aligned to Imaris native chunks, then yielding smaller
+        worker-sized blocks from the loaded data. This amortizes HDF5
+        overhead and reduces redundant reads when multiple workers need
+        adjacent data.
 
         Parameters
         ----------
         superchunk_shape : Tuple[int, int, int]
             Shape of the superchunk to load at once (Z, Y, X).
-            Should be a multiple of the native Imaris chunk size (32, 128, 128)
-            for optimal I/O. Typical values: (256, 512, 512) or (512, 512, 512).
+            Should be a multiple of the native Imaris chunk size
+            (32, 128, 128) for optimal I/O. Typical values: (256, 512, 512)
+            or (512, 512, 512).
         yield_shape : Tuple[int, int, int]
             Shape of each block to yield to workers (Z, Y, X).
             Typically matches the output shard size, e.g., (256, 256, 256).
@@ -205,102 +321,9 @@ class ImarisReader:
         - yield_shape divides evenly into superchunk_shape
         - Multiple workers can process blocks from the same superchunk
         """
-        dataset = self._get_dataset(data_path)
-        shape = dataset.shape
-
-        # Validate yield_shape divides superchunk_shape
-        for dim, (sc, ys) in enumerate(zip(superchunk_shape, yield_shape)):
-            if sc % ys != 0:
-                raise ValueError(
-                    f"yield_shape[{dim}]={ys} must evenly divide "
-                    f"superchunk_shape[{dim}]={sc}"
-                )
-
-        # Calculate number of superchunks in each dimension
-        n_superchunks = tuple(
-            math.ceil(s / sc) for s, sc in zip(shape, superchunk_shape)
+        return iter_superchunks_from(
+            self._get_dataset(data_path), superchunk_shape, yield_shape
         )
-
-        # Iterate over superchunks
-        for sz_idx in range(n_superchunks[0]):
-            for sy_idx in range(n_superchunks[1]):
-                for sx_idx in range(n_superchunks[2]):
-                    # Calculate superchunk bounds (global coordinates)
-                    sz_start = sz_idx * superchunk_shape[0]
-                    sy_start = sy_idx * superchunk_shape[1]
-                    sx_start = sx_idx * superchunk_shape[2]
-
-                    sz_end = min(sz_start + superchunk_shape[0], shape[0])
-                    sy_end = min(sy_start + superchunk_shape[1], shape[1])
-                    sx_end = min(sx_start + superchunk_shape[2], shape[2])
-
-                    # Read the superchunk from HDF5
-                    superchunk_slices = (
-                        slice(sz_start, sz_end),
-                        slice(sy_start, sy_end),
-                        slice(sx_start, sx_end),
-                    )
-                    superchunk_data = dataset[superchunk_slices]
-
-                    # Actual superchunk dimensions (may be smaller at edges)
-                    actual_sc_shape = superchunk_data.shape
-
-                    # Calculate number of yield blocks within this superchunk
-                    n_yields = tuple(
-                        math.ceil(s / ys)
-                        for s, ys in zip(actual_sc_shape, yield_shape)
-                    )
-
-                    # Yield blocks from the loaded superchunk
-                    for yz_idx in range(n_yields[0]):
-                        for yy_idx in range(n_yields[1]):
-                            for yx_idx in range(n_yields[2]):
-                                # Local coordinates within superchunk
-                                local_z_start = yz_idx * yield_shape[0]
-                                local_y_start = yy_idx * yield_shape[1]
-                                local_x_start = yx_idx * yield_shape[2]
-
-                                local_z_end = min(
-                                    local_z_start + yield_shape[0],
-                                    actual_sc_shape[0],
-                                )
-                                local_y_end = min(
-                                    local_y_start + yield_shape[1],
-                                    actual_sc_shape[1],
-                                )
-                                local_x_end = min(
-                                    local_x_start + yield_shape[2],
-                                    actual_sc_shape[2],
-                                )
-
-                                # Extract block from superchunk (no I/O)
-                                block_data = superchunk_data[
-                                    local_z_start:local_z_end,
-                                    local_y_start:local_y_end,
-                                    local_x_start:local_x_end,
-                                ]
-
-                                # Global coordinates for output
-                                global_z_start = sz_start + local_z_start
-                                global_y_start = sy_start + local_y_start
-                                global_x_start = sx_start + local_x_start
-
-                                global_slices = (
-                                    slice(
-                                        global_z_start,
-                                        global_z_start + block_data.shape[0],
-                                    ),
-                                    slice(
-                                        global_y_start,
-                                        global_y_start + block_data.shape[1],
-                                    ),
-                                    slice(
-                                        global_x_start,
-                                        global_x_start + block_data.shape[2],
-                                    ),
-                                )
-
-                                yield global_slices, block_data
 
     def iter_blocks(
         self,
@@ -334,30 +357,7 @@ class ImarisReader:
         ...     for slices, block in reader.iter_blocks((256, 256, 256)):
         ...         output[slices] = compress(block)
         """
-        dataset = self._get_dataset(data_path)
-        shape = dataset.shape
-
-        # Calculate number of blocks in each dimension
-        n_blocks = tuple(math.ceil(s / b) for s, b in zip(shape, block_shape))
-
-        for z_idx in range(n_blocks[0]):
-            for y_idx in range(n_blocks[1]):
-                for x_idx in range(n_blocks[2]):
-                    z_start = z_idx * block_shape[0]
-                    y_start = y_idx * block_shape[1]
-                    x_start = x_idx * block_shape[2]
-
-                    z_end = min(z_start + block_shape[0], shape[0])
-                    y_end = min(y_start + block_shape[1], shape[1])
-                    x_end = min(x_start + block_shape[2], shape[2])
-
-                    slices = (
-                        slice(z_start, z_end),
-                        slice(y_start, y_end),
-                        slice(x_start, x_end),
-                    )
-
-                    yield slices, dataset[slices]
+        return iter_blocks_from(self._get_dataset(data_path), block_shape)
 
     def get_dask_pyramid(
         self,

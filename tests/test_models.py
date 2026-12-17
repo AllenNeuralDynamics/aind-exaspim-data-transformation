@@ -186,6 +186,45 @@ class TestImarisJobSettings(unittest.TestCase):
         settings = ImarisJobSettings.model_validate_json(json_config)
         self.assertTrue(settings.single_tile_upload)
 
+    def test_input_format_default_auto(self):
+        """input_format defaults to auto-detection"""
+        settings = ImarisJobSettings(
+            input_source="/in",
+            output_directory="/out",
+            num_of_partitions=1,
+            partition_to_process=0,
+        )
+        self.assertEqual(settings.input_format, "auto")
+
+    def test_input_format_zarr_allowed_with_tensorstore(self):
+        """Zarr input is accepted by both TensorStore code paths"""
+        for kwargs in (
+            {"partition_mode": "shard"},
+            {"partition_mode": "file", "use_tensorstore": True},
+        ):
+            settings = ImarisJobSettings(
+                input_source="/in",
+                output_directory="/out",
+                input_format="zarr",
+                num_of_partitions=1,
+                partition_to_process=0,
+                **kwargs,
+            )
+            self.assertEqual(settings.input_format, "zarr")
+
+    def test_input_format_zarr_rejected_for_legacy_writer(self):
+        """Zarr input is rejected for the legacy zarr-python writer"""
+        with self.assertRaises(ValueError):
+            ImarisJobSettings(
+                input_source="/in",
+                output_directory="/out",
+                input_format="zarr",
+                num_of_partitions=1,
+                partition_to_process=0,
+                partition_mode="file",
+                use_tensorstore=False,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

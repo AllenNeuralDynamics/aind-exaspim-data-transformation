@@ -36,10 +36,10 @@ _MAX_RETAINED_VOXELS = 2_000_000
 _WAVELENGTH_TO_HEX: Dict[int, str] = {
     405: "ff00ff",  # violet
     445: "0000ff",  # blue
-    488: "00F7FF",  # cyan 
+    488: "00F7FF",  # cyan
     514: "00ff80",  # cyan-green
     532: "80ff00",  # yellow-green
-    561: "C6FF00",  # yellow-green 
+    561: "C6FF00",  # yellow-green
     594: "ff8000",  # orange
     638: "ff0000",  # red
     647: "ff0000",  # red
@@ -105,9 +105,7 @@ def _wavelength_from_filename(file_name: str) -> int:
     return int(match.group(1)) if match else 0
 
 
-def _resolve_tile_wavelength(
-    metadata_wavelength: Any, file_name: str
-) -> int:
+def _resolve_tile_wavelength(metadata_wavelength: Any, file_name: str) -> int:
     """Resolve a tile's wavelength from metadata, falling back to the name.
 
     Parameters
@@ -354,6 +352,9 @@ def _build_layers(
     list of dict
         Neuroglancer layer objects.
     """
+    # Imported lazily to keep HDF5/TensorStore out of module import.
+    from aind_exaspim_data_transformation.utils.readers import tile_stem
+
     contrast_limits_by_channel = contrast_limits_by_channel or {}
     _DEFAULT_RANGE = [0, 200]
     layers: List[Dict[str, Any]] = []
@@ -365,8 +366,8 @@ def _build_layers(
 
         sources = []
         for tile in tiles:
-            tile_stem = Path(tile["file_name"]).stem
-            zarr_uri = f"{s3_modality_path.rstrip('/')}/{tile_stem}.ome.zarr"
+            stem = tile_stem(tile["file_name"])
+            zarr_uri = f"{s3_modality_path.rstrip('/')}/{stem}.ome.zarr"
             source_url = f"zarr3://{zarr_uri}"
 
             source_entry: Dict[str, Any] = {"url": source_url}
@@ -466,8 +467,8 @@ def _select_sample_level(reader, max_sample_voxels: int) -> int:
 
     Parameters
     ----------
-    reader : ImarisReader
-        Open Imaris reader.
+    reader : TileReader
+        Open tile reader.
     max_sample_voxels : int
         Maximum number of voxels to load for a single level.
 
@@ -491,7 +492,7 @@ def _sample_intensities(
     max_sample_voxels: int = 64_000_000,
     max_retained_voxels: int = _MAX_RETAINED_VOXELS,
 ) -> np.ndarray:
-    """Load nonzero intensity samples from a single Imaris tile.
+    """Load nonzero intensity samples from a single tile.
 
     Reads the finest resolution level that fits ``max_sample_voxels``
     and returns its nonzero (foreground) voxels flattened. If the level
@@ -508,7 +509,7 @@ def _sample_intensities(
     Parameters
     ----------
     imaris_path : str
-        Path to the ``.ims`` file.
+        Path to the tile (``.ims`` file or Zarr v3 store).
     max_sample_voxels : int
         Voxel budget used to select the resolution level.
     max_retained_voxels : int
@@ -520,15 +521,14 @@ def _sample_intensities(
     numpy.ndarray
         Flattened intensity samples.
     """
-    from aind_exaspim_data_transformation.utils.io_utils import ImarisReader
+    # Imported lazily to keep HDF5/TensorStore out of module import.
+    from aind_exaspim_data_transformation.utils.readers import (
+        open_tile_reader,
+    )
 
-    with ImarisReader(str(imaris_path)) as reader:
+    with open_tile_reader(str(imaris_path)) as reader:
         level = _select_sample_level(reader, max_sample_voxels)
-        data_path = (
-            f"/DataSet/ResolutionLevel {level}/"
-            "TimePoint 0/Channel 0/Data"
-        )
-        arr = reader.as_array(data_path)
+        arr = reader.as_array(reader.level_data_path(level))
 
     # ``ravel`` is a view for the C-contiguous arrays h5py returns, and
     # the stride below is also a view, so the large ``arr`` buffer is
@@ -653,13 +653,12 @@ def compute_contrast_limits_by_channel(
     limits: Dict[int, Tuple[float, float]] = {}
 
     for wavelength_nm, tiles in tiles_by_channel.items():
-        selected = _select_representative_tiles(
-            tiles, max_tiles_per_channel
-        )
+        selected = _select_representative_tiles(tiles, max_tiles_per_channel)
         samples: List[np.ndarray] = []
         for tile in selected:
             tile_path = source_dir / tile.get("file_name", "")
-            if not tile_path.is_file():
+            # Zarr tiles are directories, so test existence, not is_file.
+            if not tile.get("file_name") or not tile_path.exists():
                 logger.warning(
                     "Tile %s not found — skipping contrast sampling.",
                     tile_path,
@@ -667,9 +666,7 @@ def compute_contrast_limits_by_channel(
                 continue
             try:
                 samples.append(
-                    _sample_intensities(
-                        str(tile_path), max_sample_voxels
-                    )
+                    _sample_intensities(str(tile_path), max_sample_voxels)
                 )
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 logger.warning(
@@ -771,9 +768,9 @@ def _parse_tiles_schema_v1(
         # or flat on the tile itself (others). Try both, then fall back to
         # the ``_ch_<nm>`` token in the file name.
         channel = tile.get("channel", {})
-        metadata_wavelength = channel.get(
+        metadata_wavelength = channel.get("excitation_wavelength") or tile.get(
             "excitation_wavelength"
-        ) or tile.get("excitation_wavelength")
+        )
         wavelength = _resolve_tile_wavelength(metadata_wavelength, file_name)
 
         # Parse coordinate transformations
@@ -874,9 +871,7 @@ def _parse_tiles_schema_v2(
                     metadata_wavelength, file_name
                 )
 
-                transforms = image.get(
-                    "image_to_acquisition_transform", []
-                )
+                transforms = image.get("image_to_acquisition_transform", [])
 
                 # Voxel sizes from scale
                 if voxel_sizes_um is None:

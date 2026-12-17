@@ -17,7 +17,6 @@ from packaging import version
 from aind_exaspim_data_transformation.compress.imaris_to_zarr import (
     enumerate_shard_indices,
     imaris_to_zarr_distributed,
-    imaris_to_zarr_parallel,
     imaris_to_zarr_translate_pyramid,
     imaris_to_zarr_writer,
 )
@@ -32,7 +31,12 @@ from aind_exaspim_data_transformation.neuroglancer_state import (
     parse_tiles_from_acquisition,
 )
 from aind_exaspim_data_transformation.utils import utils
-from aind_exaspim_data_transformation.utils.io_utils import ImarisReader
+from aind_exaspim_data_transformation.utils.readers import (
+    detect_input_format,
+    discover_tiles,
+    open_tile_reader,
+    tile_stem,
+)
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "DEBUG"))
 
@@ -65,29 +69,13 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
     def _get_partitioned_list_of_stack_paths(self) -> List[List[Path]]:
         """
         Scans through the input source and partitions a list of stack
-        paths that it finds there. Looks for Imaris (.ims) files.
+        paths that it finds there. Looks for Imaris (.ims/.h5) files or
+        Zarr v3 stores according to ``input_format``.
         """
-        all_stack_paths = []
-        total_counter = 0
-
-        # Look for .ims files (Imaris format)
-        for p in Path(self.job_settings.input_source).glob("**/*.ims"):
-            if p.is_file():
-                total_counter += 1
-                all_stack_paths.append(p)
-
-        # Also support .h5 files as fallback
-        if total_counter == 0:
-            logging.info("No .ims files found, searching for .h5 files...")
-            for p in Path(self.job_settings.input_source).glob("**/*.h5"):
-                if p.is_file():
-                    total_counter += 1
-                    all_stack_paths.append(p)
-
-        logging.info(f"Found {total_counter} Imaris files to process")
-
-        # Important to sort paths so every node computes the same list
-        all_stack_paths.sort(key=lambda x: str(x))
+        all_stack_paths = discover_tiles(
+            self.job_settings.input_source, self.job_settings.input_format
+        )
+        logging.info(f"Found {len(all_stack_paths)} tiles to process")
 
         # Filter to single tile if requested
         if self.job_settings.single_tile_upload and all_stack_paths:
@@ -104,19 +92,9 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
 
     def _get_sorted_stack_paths(self) -> List[Path]:
         """Return a deterministically sorted list of stack paths."""
-        all_stack_paths: List[Path] = []
-
-        for p in Path(self.job_settings.input_source).glob("**/*.ims"):
-            if p.is_file():
-                all_stack_paths.append(p)
-
-        if not all_stack_paths:
-            logging.info("No .ims files found, searching for .h5 files...")
-            for p in Path(self.job_settings.input_source).glob("**/*.h5"):
-                if p.is_file():
-                    all_stack_paths.append(p)
-
-        all_stack_paths.sort(key=lambda x: str(x))
+        all_stack_paths = discover_tiles(
+            self.job_settings.input_source, self.job_settings.input_format
+        )
 
         # Filter to single tile if requested
         if self.job_settings.single_tile_upload and all_stack_paths:
@@ -174,19 +152,21 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
     @staticmethod
     def _get_voxel_size_from_imaris(imaris_path: Path) -> List[float]:
         """
-        Extract voxel size directly from an Imaris file.
+        Extract voxel size directly from a tile's own metadata.
+
+        Works for both Imaris files and Zarr v3 stores.
 
         Parameters
         ----------
         imaris_path : Path
-            Path to the Imaris file
+            Path to the tile
 
         Returns
         -------
         List[float]
             Voxel size in [Z, Y, X] order in micrometers
         """
-        with ImarisReader(str(imaris_path)) as reader:
+        with open_tile_reader(str(imaris_path)) as reader:
             voxel_size, unit = reader.get_voxel_size()
             unit_display = unit.decode() if isinstance(unit, bytes) else unit
             logging.info(
@@ -637,7 +617,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         # transform. Per-tile resolution is preferred and resolved inside
         # the loop below so multi-channel datasets with different
         # resolutions get distinct ``zarr.json`` scale transforms.
-        # acquisition.json lives one level above the input_source (exaSPIM) folder
+        # acquisition.json lives one level above the input_source (exaSPIM)
+        # folder
         acquisition_path = input_source_path.parent.joinpath(
             "acquisition.json"
         )
@@ -672,7 +653,10 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         # Converting Imaris files to Multiscale OMEZarr
         for stack in stacks_to_process:
             logging.info(f"Converting {stack}")
-            stack_name = stack.stem
+            stack_name = tile_stem(stack.name)
+            self._check_output_not_input(
+                stack, output_path, stack_name, bucket_name
+            )
 
             # Resolve voxel size per stack so each channel/tile can carry
             # its own scale transform in the written zarr.json.
@@ -699,8 +683,9 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
             logging.info(msg)
 
             if self.job_settings.use_tensorstore:
-                # Use TensorStore-based distributed writer (Zarr v3 with sharding)
-                # Each worker independently reads and writes one shard at a time
+                # Use TensorStore-based distributed writer (Zarr v3 with
+                # sharding). Each worker independently reads and writes one
+                # shard at a time.
                 if self.job_settings.translate_imaris_pyramid:
                     # Translate existing Imaris pyramid levels (faster)
                     logging.info(
@@ -752,7 +737,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
 
                     logging.info(
                         "Using distributed worker-centric writer "
-                        f"(shard-per-worker, workers={self.job_settings.dask_workers})"
+                        "(shard-per-worker, "
+                        f"workers={self.job_settings.dask_workers})"
                     )
 
                     try:
@@ -778,6 +764,12 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
                         if dask_cluster is not None:
                             dask_cluster.close()
             else:
+                # The legacy writer only reads Imaris files.
+                if detect_input_format(str(stack)) != "imaris":
+                    raise ValueError(
+                        f"{stack} is not an Imaris file; set "
+                        "use_tensorstore=True or partition_mode='shard'"
+                    )
                 # Use standard dask-based writer
                 imaris_to_zarr_writer(
                     imaris_path=str(stack),
@@ -901,9 +893,7 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
                 ContentType="application/json",
             )
 
-            logging.info(
-                "Neuroglancer state uploaded to %s", s3_json_uri
-            )
+            logging.info("Neuroglancer state uploaded to %s", s3_json_uri)
             logging.info("Neuroglancer viewer URL: %s", viewer_url)
 
         except (
@@ -1028,6 +1018,44 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
                     exc_info=True,
                 )
 
+    @staticmethod
+    def _check_output_not_input(
+        stack: Path,
+        output_path: Path,
+        stack_name: str,
+        bucket_name: Optional[str],
+    ) -> None:
+        """
+        Refuse to write a local output store over its own input tile.
+
+        Zarr inputs may share the output name (``<stem>.ome.zarr``), and
+        the writers recreate the output store, which would destroy the
+        input when both resolve to the same directory.
+
+        Parameters
+        ----------
+        stack : Path
+            Input tile path.
+        output_path : Path
+            Local output directory (ignored when writing to S3).
+        stack_name : str
+            Output store name without the ``.ome.zarr`` suffix.
+        bucket_name : Optional[str]
+            S3 bucket, or None for local output.
+
+        Raises
+        ------
+        ValueError
+            If the local output store path equals the input path.
+        """
+        if bucket_name:
+            return
+        target = (Path(output_path) / f"{stack_name}.ome.zarr").resolve()
+        if target == Path(stack).resolve():
+            raise ValueError(
+                f"Output store {target} would overwrite input tile {stack}"
+            )
+
     def _build_global_shard_task_list(
         self, stack_paths: List[Path]
     ) -> List[tuple[Path, tuple[int, int, int]]]:
@@ -1039,7 +1067,7 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         tasks: List[tuple[Path, tuple[int, int, int]]] = []
 
         for stack_path in stack_paths:
-            with ImarisReader(str(stack_path)) as reader:
+            with open_tile_reader(str(stack_path)) as reader:
                 # Use the authoritative metadata shape (no HDF5 chunk-alignment
                 # padding) so shard enumeration is consistent with the zarr
                 # store shape declared in imaris_to_zarr_distributed().
@@ -1076,7 +1104,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         # fallback. The per-tile lookup happens inside
         # ``_process_file_shards`` so each channel/tile can carry its own
         # scale transform in the written zarr.json.
-        # acquisition.json lives one level above the input_source (exaSPIM) folder
+        # acquisition.json lives one level above the input_source (exaSPIM)
+        # folder
         acquisition_path = Path(
             self.job_settings.input_source
         ).parent.joinpath("acquisition.json")
@@ -1173,10 +1202,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
         # acquisition value → Imaris file metadata.
         voxel_size_zyx: Optional[List[float]] = None
         if acquisition_path is not None:
-            voxel_size_zyx = (
-                self._get_tile_voxel_resolution_from_acquisition(
-                    acquisition_path, stack_path.name
-                )
+            voxel_size_zyx = self._get_tile_voxel_resolution_from_acquisition(
+                acquisition_path, stack_path.name
             )
         if voxel_size_zyx is None:
             voxel_size_zyx = dataset_voxel_size_zyx
@@ -1208,6 +1235,11 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
                 acquisition_path, stack_path.name
             )
 
+        stack_name = tile_stem(stack_path.name)
+        self._check_output_not_input(
+            stack_path, output_path, stack_name, bucket_name
+        )
+
         imaris_to_zarr_distributed(
             imaris_path=str(stack_path),
             output_path=str(output_path),
@@ -1217,8 +1249,8 @@ class ImarisCompressionJob(GenericEtl[ImarisJobSettings]):
             n_lvls=self.job_settings.downsample_levels,
             scale_factor=scale_factor,
             downsample_mode=self.job_settings.downsample_mode,
-            channel_name=stack_path.stem,
-            stack_name=f"{stack_path.stem}.ome.zarr",
+            channel_name=stack_name,
+            stack_name=f"{stack_name}.ome.zarr",
             bucket_name=bucket_name,
             dask_client=dask_client,
             shard_indices=shard_indices,

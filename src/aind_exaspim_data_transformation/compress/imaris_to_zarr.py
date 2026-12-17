@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, cast
 
 import dask.array as da
-import h5py
 
 # noqa: F401 - registers HDF5 compression filters (LZ4, etc.)
 # import hdf5plugin  # noqa: F401
@@ -40,9 +39,13 @@ from numcodecs import Blosc
 from aind_exaspim_data_transformation.compress.omezarr_metadata import (
     write_ome_ngff_metadata,
 )
-from aind_exaspim_data_transformation.utils.io_utils import (
+from aind_exaspim_data_transformation.utils.io_utils import (  # noqa: F401
     ImarisReader,
-    MissingDatasetError,
+    MissingDatasetError,  # re-exported for backward compatibility
+)
+from aind_exaspim_data_transformation.utils.readers import (
+    open_tile_reader,
+    tile_stem,
 )
 
 logger = logging.getLogger(__name__)
@@ -361,7 +364,8 @@ def enumerate_shard_indices(
     Examples
     --------
     >>> enumerate_shard_indices((512, 512, 512), (256, 256, 256))
-    [(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1), (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)]
+    [(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1),
+     (1, 0, 0), (1, 0, 1), (1, 1, 0), (1, 1, 1)]
     """
     grid = compute_shard_grid(data_shape, shard_shape)
     indices: List[Tuple[int, int, int]] = []
@@ -378,7 +382,7 @@ def process_single_shard(
     shard_index: Tuple[int, int, int],
     shard_shape: Tuple[int, int, int],
     data_shape: Tuple[int, int, int],
-    data_path: str = "/DataSet/ResolutionLevel 0/TimePoint 0/Channel 0/Data",
+    data_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Process a single shard: read from Imaris, write to Zarr.
@@ -390,17 +394,18 @@ def process_single_shard(
     Parameters
     ----------
     imaris_path : str
-        Path to the input Imaris file.
+        Path to the input tile (Imaris file or Zarr v3 store).
     output_spec : Dict[str, Any]
-        TensorStore specification for the output Zarr store (without create/delete).
+        TensorStore specification for the output Zarr store
+        (without create/delete).
     shard_index : Tuple[int, int, int]
         Index of the shard to process (Z, Y, X).
     shard_shape : Tuple[int, int, int]
         Shape of each shard (Z, Y, X).
     data_shape : Tuple[int, int, int]
         Shape of the full dataset (Z, Y, X).
-    data_path : str
-        HDF5 path to the dataset within the Imaris file.
+    data_path : Optional[str]
+        Reader-specific path of the level to read. Defaults to level 0.
 
     Returns
     -------
@@ -429,9 +434,9 @@ def process_single_shard(
     slices_3d = shard_index_to_slices(shard_index, shard_shape, data_shape)
 
     # Read the shard data from Imaris
-    shape_3d: Tuple[int, int, int]
-
-    with ImarisReader(imaris_path) as reader:
+    with open_tile_reader(imaris_path) as reader:
+        if data_path is None:
+            data_path = reader.level_data_path(0)
         block_data = reader.read_block(slices_3d, data_path)
 
     # Expand to 5D: (Z, Y, X) -> (1, 1, Z, Y, X)
@@ -467,7 +472,7 @@ def create_shard_tasks(
     output_spec: Dict[str, Any],
     data_shape: Tuple[int, int, int],
     shard_shape: Tuple[int, int, int],
-    data_path: str = "/DataSet/ResolutionLevel 0/TimePoint 0/Channel 0/Data",
+    data_path: Optional[str] = None,
     shard_indices: Optional[List[Tuple[int, int, int]]] = None,
 ) -> List[Dict[str, Any]]:
     """
@@ -487,8 +492,8 @@ def create_shard_tasks(
         Shape of the full dataset (Z, Y, X).
     shard_shape : Tuple[int, int, int]
         Shape of each shard (Z, Y, X).
-    data_path : str
-        HDF5 path to the dataset within the Imaris file.
+    data_path : Optional[str]
+        Reader-specific path of the level to read. Defaults to level 0.
 
     Returns
     -------
@@ -505,7 +510,9 @@ def create_shard_tasks(
     ...     shard_shape=(256, 256, 256),
     ... )
     >>> # Submit to Dask:
-    >>> futures = [client.submit(process_single_shard, **task) for task in tasks]
+    >>> futures = [
+    ...     client.submit(process_single_shard, **task) for task in tasks
+    ... ]
     """
     shard_indices_list: List[Tuple[int, ...]] = (
         shard_indices
@@ -1313,7 +1320,7 @@ def imaris_to_zarr_parallel(
             Tuple[int, int, int], tuple(s * 2 for s in shard_shape)
         )
     if stack_name is None:
-        stack_name = Path(imaris_path).stem + ".ome.zarr"
+        stack_name = tile_stem(imaris_path) + ".ome.zarr"
 
     chunk_shape = cast(
         Tuple[int, int, int], tuple(int(x) for x in chunk_shape)
@@ -1330,11 +1337,7 @@ def imaris_to_zarr_parallel(
     chunk_shape_5d = (1, 1) + tuple(chunk_shape)
     shard_shape_5d = (1, 1) + tuple(shard_shape)
 
-    def _data_path(level: int) -> str:
-        """Build the HDF5 data path for a resolution level."""
-        return f"/DataSet/ResolutionLevel {level}/TimePoint 0/Channel 0/Data"
-
-    with ImarisReader(imaris_path) as reader:
+    with open_tile_reader(imaris_path) as reader:
         # Get voxel size from file if not provided
         if voxel_size is None:
             voxel_size, unit = reader.get_voxel_size()
@@ -1349,7 +1352,7 @@ def imaris_to_zarr_parallel(
         logger.info(f"Extracted origin from Imaris: {origin}")
 
         # Get shape and dtype from base resolution
-        base_path = _data_path(0)
+        base_path = reader.level_data_path(0)
         shape_3d = cast(
             Tuple[int, int, int],
             tuple(int(x) for x in reader.get_shape(base_path)),
@@ -1520,10 +1523,12 @@ def imaris_to_zarr_distributed(
     origin: Optional[List[float]] = None,
 ) -> str:
     """
-    Convert an Imaris file to OME-Zarr using distributed shard-per-worker processing.
+    Convert an Imaris file to OME-Zarr using distributed shard-per-worker
+    processing.
 
-    This function is optimized for large-scale distributed processing where each
-    worker independently reads and writes exactly one shard at a time. This design:
+    This function is optimized for large-scale distributed processing where
+    each worker independently reads and writes exactly one shard at a time.
+    This design:
 
     - Minimizes memory per worker (only one shard in memory at a time)
     - Maximizes parallelism (workers don't compete for reads or writes)
@@ -1575,7 +1580,8 @@ def imaris_to_zarr_distributed(
     bucket_name : Optional[str]
         S3 bucket name for cloud storage. If None, writes locally.
     dask_client : Optional[Any]
-        Dask distributed client. If None, processes sequentially (useful for testing).
+        Dask distributed client. If None, processes sequentially (useful for
+        testing).
 
     Returns
     -------
@@ -1623,10 +1629,12 @@ def imaris_to_zarr_distributed(
         f"Starting distributed Imaris to Zarr conversion: {imaris_path}"
     )
     logger.debug(
-        "Distributed args: output_path=%s voxel_size=%s chunk_shape=%s shard_shape=%s "
-        "n_lvls=%s scale_factor=%s downsample_mode=%s channel_name=%s stack_name=%s "
-        "codec=%s codec_level=%s bucket_name=%s dask_client=%s shard_indices=%s "
-        "translate_pyramid_levels=%s partition_to_process=%s num_of_partitions=%s",
+        "Distributed args: output_path=%s voxel_size=%s chunk_shape=%s "
+        "shard_shape=%s n_lvls=%s scale_factor=%s downsample_mode=%s "
+        "channel_name=%s stack_name=%s codec=%s codec_level=%s "
+        "bucket_name=%s dask_client=%s shard_indices=%s "
+        "translate_pyramid_levels=%s partition_to_process=%s "
+        "num_of_partitions=%s",
         output_path,
         voxel_size,
         chunk_shape,
@@ -1652,7 +1660,7 @@ def imaris_to_zarr_distributed(
     if shard_shape is None:
         shard_shape = (512, 512, 512)  # ~256MB for uint16
     if stack_name is None:
-        stack_name = Path(imaris_path).stem + ".ome.zarr"
+        stack_name = tile_stem(imaris_path) + ".ome.zarr"
     logger.debug(
         "Resolved defaults: stack_name=%s chunk_shape=%s shard_shape=%s",
         stack_name,
@@ -1681,13 +1689,10 @@ def imaris_to_zarr_distributed(
         shard_shape_5d,
     )
 
-    def _data_path(level: int) -> str:
-        return f"/DataSet/ResolutionLevel {level}/TimePoint 0/Channel 0/Data"
-
     # =========================================================================
     # Step 1: Read metadata and create output structure
     # =========================================================================
-    with ImarisReader(imaris_path) as reader:
+    with open_tile_reader(imaris_path) as reader:
         if voxel_size is None:
             voxel_size, unit = reader.get_voxel_size()
             logger.info(f"Extracted voxel size: {voxel_size} {unit}")
@@ -1727,7 +1732,9 @@ def imaris_to_zarr_distributed(
             n_lvls = available_levels
         logger.info(f"Will translate {n_lvls} pyramid levels")
 
-        base_path = _data_path(0)
+        # Reader-specific data path of each level, used by shard tasks.
+        level_paths = [reader.level_data_path(lvl) for lvl in range(n_lvls)]
+        base_path = level_paths[0]
         # Use the authoritative metadata shape (no HDF5 chunk-alignment
         # padding) so the zarr array shape matches the true image extent.
         shape_3d = reader.get_metadata_shape()
@@ -1821,8 +1828,7 @@ def imaris_to_zarr_distributed(
 
     if translate_pyramid_levels and n_lvls > 1:
         for lvl in range(1, n_lvls):
-            lvl_data_path = _data_path(lvl)
-            with ImarisReader(imaris_path) as reader:
+            with open_tile_reader(imaris_path) as reader:
                 lvl_shape_3d = cast(
                     Tuple[int, int, int],
                     reader.get_true_shape_for_level(lvl),
@@ -1903,7 +1909,8 @@ def imaris_to_zarr_distributed(
             "No Dask client - processing sequentially (per worker subset)"
         )
         logger.debug(
-            "Sequential execution: tasks=%s partition_to_process=%s num_of_partitions=%s",
+            "Sequential execution: tasks=%s partition_to_process=%s "
+            "num_of_partitions=%s",
             len(tasks),
             partition_to_process,
             num_of_partitions,
@@ -1927,7 +1934,7 @@ def imaris_to_zarr_distributed(
     if translate_pyramid_levels and n_lvls > 1:
         for lvl in range(1, n_lvls):
             lvl_spec, lvl_shape_3d = level_info[lvl]
-            lvl_data_path = _data_path(lvl)
+            lvl_data_path = level_paths[lvl]
 
             logger.debug(
                 "Level %s shape=%s data_path=%s",
@@ -2031,7 +2038,8 @@ def imaris_to_zarr_distributed(
             n_lvls - 1,
         )
         logger.debug(
-            "Downsample config: scale_factor=%s mode=%s shard_shape_5d=%s chunk_shape_5d=%s",
+            "Downsample config: scale_factor=%s mode=%s shard_shape_5d=%s "
+            "chunk_shape_5d=%s",
             scale_factor,
             downsample_mode,
             shard_shape_5d,
@@ -2057,7 +2065,8 @@ def imaris_to_zarr_distributed(
     # exactly once per tile. Under shard-level partitioning each worker only
     # processes a subset of a tile's base-level shards, and small tiles may
     # never be touched by worker 0. To guarantee coverage without a single
-    # point of failure, the worker that owns the base-origin shard ``(0, 0, 0)``
+    # point of failure, the worker that owns the base-origin shard
+    # ``(0, 0, 0)``
     # writes the metadata: every tile has exactly one such shard, assigned to
     # exactly one worker. ``base_shard_indices`` resolves to the full shard
     # list when no subset was supplied (whole-tile conversion), so it also
@@ -2215,7 +2224,7 @@ def imaris_to_zarr_translate_pyramid(
     if shard_shape is None:
         shard_shape = (256, 256, 256)
     if stack_name is None:
-        stack_name = Path(imaris_path).stem + ".ome.zarr"
+        stack_name = tile_stem(imaris_path) + ".ome.zarr"
 
     chunk_shape = cast(
         Tuple[int, int, int], tuple(int(x) for x in chunk_shape)
@@ -2228,21 +2237,7 @@ def imaris_to_zarr_translate_pyramid(
     chunk_shape_5d = (1, 1) + tuple(chunk_shape)
     shard_shape_5d = (1, 1) + tuple(shard_shape)
 
-    def _data_path(level: int) -> str:
-        """Build the HDF5 data path for a resolution level."""
-        return f"/DataSet/ResolutionLevel {level}/TimePoint 0/Channel 0/Data"
-
-    def _count_imaris_levels(reader: ImarisReader) -> int:
-        """Count the number of resolution levels in the Imaris file."""
-        count = 0
-        with h5py.File(reader.filepath, "r") as f:
-            dataset = cast(h5py.Group, f["DataSet"])
-            for key in list(dataset.keys()):
-                if "ResolutionLevel" in key:
-                    count += 1
-        return count
-
-    with ImarisReader(imaris_path) as reader:
+    with open_tile_reader(imaris_path) as reader:
         # Get voxel size from file if not provided
         if voxel_size is None:
             voxel_size, unit = reader.get_voxel_size()
@@ -2262,7 +2257,7 @@ def imaris_to_zarr_translate_pyramid(
             logger.info(f"Using caller-supplied origin: {origin}")
 
         # Count available pyramid levels in Imaris file
-        available_levels = _count_imaris_levels(reader)
+        available_levels = reader.n_levels
         logger.info(
             f"Imaris file contains {available_levels} resolution levels"
         )
@@ -2278,7 +2273,7 @@ def imaris_to_zarr_translate_pyramid(
         # Get shape and dtype from base resolution.
         # Use the authoritative metadata shape (no HDF5 chunk-alignment
         # padding) so the zarr array shape matches the true image extent.
-        base_path = _data_path(0)
+        base_path = reader.level_data_path(0)
         shape_3d = reader.get_metadata_shape()
         dtype = reader.get_dtype(base_path)
         native_chunks = reader.get_chunks(base_path)
@@ -2313,7 +2308,7 @@ def imaris_to_zarr_translate_pyramid(
         # Translate each Imaris resolution level to Zarr
         # =====================================================================
         for level in range(n_lvls):
-            imaris_data_path = _data_path(level)
+            imaris_data_path = reader.level_data_path(level)
 
             # Get the true (unpadded) shape for this level.
             level_shape_3d = reader.get_true_shape_for_level(level)
